@@ -13,10 +13,11 @@ public class AgentLoop
     private readonly LlmOptions _llmOptions;
     private readonly ConversationHistory _history;
     private readonly IUserInterface _ui;
+    private readonly IAgentOutputRenderer _renderer;
     private readonly IList<LlmToolDefinition> _toolDefinitions;
     private readonly ILogger<AgentLoop> _logger;
 
-    public AgentLoop(ILlmClient llmClient, ToolRegistry toolRegistry, AgentOptions agentOptions, LlmOptions llmOptions, IUserInterface ui, ILogger<AgentLoop> logger)
+    public AgentLoop(ILlmClient llmClient, ToolRegistry toolRegistry, AgentOptions agentOptions, LlmOptions llmOptions, IUserInterface ui, IAgentOutputRenderer renderer, ILogger<AgentLoop> logger)
     {
         _llmClient = llmClient;
         _toolRegistry = toolRegistry;
@@ -24,6 +25,7 @@ public class AgentLoop
         _llmOptions = llmOptions;
         _history = new ConversationHistory(agentOptions.SystemPrompt);
         _ui = ui;
+        _renderer = renderer;
         _toolDefinitions = toolRegistry.GetAll()
             .Select(t => new LlmToolDefinition
             {
@@ -65,6 +67,8 @@ public class AgentLoop
                 bool hasThinkingOutput = false;
                 try
                 {
+                    await using var spinner = _renderer.OnLlmCallStart();
+
                     await foreach (var ev in _llmClient.StreamAsync(
                         _history.GetMessages(), requestOptions, ct))
                     {
@@ -73,20 +77,19 @@ public class AgentLoop
                             case ThinkingDeltaEvent thinking:
                                 if (!hasThinkingOutput)
                                 {
-                                    _ui.WriteLine("[思考中]");
+                                    _renderer.OnThinkingStart();
                                     hasThinkingOutput = true;
                                 }
-                                _ui.Write(thinking.Thinking);
+                                _renderer.OnThinkingDelta(thinking.Thinking);
                                 break;
 
                             case TextDeltaEvent text:
-                                if (hasThinkingOutput && !hasTextOutput)
+                                if (!hasTextOutput)
                                 {
-                                    _ui.WriteLine("");
-                                    _ui.WriteLine("[回答]");
+                                    _renderer.OnTextStart(afterThinking: hasThinkingOutput);
+                                    hasTextOutput = true;
                                 }
-                                _ui.Write(text.Text);
-                                hasTextOutput = true;
+                                _renderer.OnTextDelta(text.Text);
                                 break;
 
                             case ToolUseStartEvent toolStart:
@@ -98,14 +101,12 @@ public class AgentLoop
                                 llmResponse = complete.Response;
                                 _logger.LogInformation("Stream completed: stopReason={StopReason}, input={Input}, output={Output}",
                                     complete.Response.StopReason, complete.Response.InputTokens, complete.Response.OutputTokens);
+                                _renderer.OnTokenUsage(complete.Response.InputTokens, complete.Response.OutputTokens);
                                 break;
                         }
                     }
 
-                    if (hasTextOutput || hasThinkingOutput)
-                    {
-                        _ui.WriteLine("");
-                    }
+                    _renderer.OnResponseEnd(hadOutput: hasTextOutput || hasThinkingOutput);
                 }
                 catch (OperationCanceledException)
                 {
@@ -114,7 +115,7 @@ public class AgentLoop
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Error during LLM streaming call");
-                    _ui.WriteLine($"[Error] LLM call failed: {ex.Message}");
+                    _renderer.OnError($"LLM call failed: {ex.Message}");
                     break;
                 }
 
@@ -155,7 +156,7 @@ public class AgentLoop
                     }
 
                     var displayJson = toolCall.InputJson is "{}" or null or "" ? "" : toolCall.InputJson;
-                    _ui.WriteLine($"[{toolCall.Name}]({displayJson})");
+                    _renderer.OnToolCallStart(toolCall.Name, displayJson);
                     _logger.LogInformation("Executing tool {ToolName} with args {Args}", toolCall.Name, displayJson);
 
                     var result = await _toolRegistry.ExecuteAsync(toolCall.Name, args, ct);
@@ -164,7 +165,7 @@ public class AgentLoop
                         result.Content.Length > 200 ? result.Content[..200] + "..." : result.Content);
 
                     toolResults.Add(new ToolResultBlock(toolCall.Id, result.Content, result.IsError));
-                    _ui.WriteLine($"[{toolCall.Name}] Done.");
+                    _renderer.OnToolCallComplete(toolCall.Name, result.IsError);
                 }
 
                 // 6. 将工具结果添加到历史
@@ -177,7 +178,7 @@ public class AgentLoop
             if (iterations >= _options.MaxIterations)
             {
                 _logger.LogWarning("Max iterations ({Max}) reached", _options.MaxIterations);
-                _ui.WriteLine($"Warning: Max iterations ({_options.MaxIterations}) reached. Stopping this round.");
+                _renderer.OnWarning($"Max iterations ({_options.MaxIterations}) reached. Stopping this round.");
             }
         }
 

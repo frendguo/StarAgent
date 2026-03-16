@@ -22,7 +22,7 @@ public class AgentLoopToolExecutionTests : IDisposable
     }
 
     private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeLlmClient client, TestUserInterface ui)
-        => new(client, _registry, _agentOptions, _llmOptions, ui,
+        => new(client, _registry, _agentOptions, _llmOptions, ui, new FakeOutputRenderer(ui),
             NullLogger<StarAgent.AgentLoop.AgentLoop>.Instance);
 
     [Fact]

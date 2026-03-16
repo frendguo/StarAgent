@@ -87,25 +87,25 @@ toolRegistry.Register(new ReadFileTool());
 toolRegistry.Register(new WriteFileTool());
 toolRegistry.Register(new ListFilesTool());
 
-// 创建用户界面
+// 创建用户界面和渲染器
 var ui = new ConsoleUserInterface();
+var renderer = new SpectreRenderer();
 
 // 欢迎信息
 var startupLogger = loggerFactory.CreateLogger("StarAgent.Startup");
 startupLogger.LogInformation("API Key 来源: {ApiKeySource}", apiKeySource);
 startupLogger.LogInformation("BaseUrl: {BaseUrl}", string.IsNullOrEmpty(llmOptions.BaseUrl) ? "(默认)" : llmOptions.BaseUrl);
 
-Console.WriteLine("=== StarAgent ===");
-Console.WriteLine($"LLM Provider: {llmOptions.Provider}");
-Console.WriteLine($"Model: {llmOptions.Model}");
-Console.WriteLine($"API Key 来源: {apiKeySource}");
-Console.WriteLine($"PowerShell: {psPath} (v{psVersion})");
-Console.WriteLine($"Available tools: {string.Join(", ", toolRegistry.GetAll().Select(t => t.Name))}");
-Console.WriteLine("Type 'exit' or 'quit' to exit, or press Ctrl+C.");
-Console.WriteLine();
+renderer.RenderStartupInfo(
+    llmOptions.Provider,
+    llmOptions.Model,
+    apiKeySource,
+    psPath,
+    psVersion,
+    toolRegistry.GetAll().Select(t => t.Name));
 
 // 创建 Agent Loop
-var agent = new StarAgent.AgentLoop.AgentLoop(llmClient, toolRegistry, agentOptions, llmOptions, ui,
+var agent = new StarAgent.AgentLoop.AgentLoop(llmClient, toolRegistry, agentOptions, llmOptions, ui, renderer,
     loggerFactory.CreateLogger<StarAgent.AgentLoop.AgentLoop>());
 
 // Ctrl+C 优雅退出

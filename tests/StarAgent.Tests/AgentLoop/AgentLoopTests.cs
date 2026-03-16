@@ -12,13 +12,19 @@ public class AgentLoopTests
 {
     private readonly ILlmClient _mockLlmClient = Substitute.For<ILlmClient>();
     private readonly IUserInterface _mockUi = Substitute.For<IUserInterface>();
+    private readonly IAgentOutputRenderer _mockRenderer = Substitute.For<IAgentOutputRenderer>();
     private readonly ToolRegistry _toolRegistry = new();
     private readonly AgentOptions _agentOptions = new() { MaxIterations = 10, SystemPrompt = "Test system prompt" };
     private readonly LlmOptions _llmOptions = new() { MaxTokens = 1024 };
 
+    public AgentLoopTests()
+    {
+        _mockRenderer.OnLlmCallStart().Returns(NullAsyncDisposable.Instance);
+    }
+
     private StarAgent.AgentLoop.AgentLoop CreateAgent()
     {
-        return new StarAgent.AgentLoop.AgentLoop(_mockLlmClient, _toolRegistry, _agentOptions, _llmOptions, _mockUi,
+        return new StarAgent.AgentLoop.AgentLoop(_mockLlmClient, _toolRegistry, _agentOptions, _llmOptions, _mockUi, _mockRenderer,
             NullLogger<StarAgent.AgentLoop.AgentLoop>.Instance);
     }
 
@@ -185,7 +191,7 @@ public class AgentLoopTests
             Arg.Any<LlmRequestOptions>(),
             Arg.Any<CancellationToken>());
 
-        _mockUi.Received().WriteLine(Arg.Is<string>(s => s.Contains("Max iterations")));
+        _mockRenderer.Received().OnWarning(Arg.Is<string>(s => s.Contains("Max iterations")));
     }
 
     [Fact]
