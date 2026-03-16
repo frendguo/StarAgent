@@ -18,11 +18,14 @@ var config = new ConfigurationBuilder()
 var llmOptions = config.GetSection("LLM").Get<LlmOptions>() ?? new LlmOptions();
 var agentOptions = config.GetSection("Agent").Get<AgentOptions>() ?? new AgentOptions();
 
-// API Key 优先级: 环境变量 ANTHROPIC_API_KEY > appsettings.json
-var envApiKey = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
-if (!string.IsNullOrEmpty(envApiKey))
+// API Key 优先级: appsettings.json > 环境变量 ANTHROPIC_API_KEY
+if (string.IsNullOrEmpty(llmOptions.ApiKey))
 {
-    llmOptions.ApiKey = envApiKey;
+    var envApiKey = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
+    if (!string.IsNullOrEmpty(envApiKey))
+    {
+        llmOptions.ApiKey = envApiKey;
+    }
 }
 
 // 检查 API Key

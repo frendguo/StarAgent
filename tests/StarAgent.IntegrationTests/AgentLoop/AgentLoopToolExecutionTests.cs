@@ -1,0 +1,165 @@
+using Microsoft.Extensions.AI;
+using StarAgent.AgentLoop;
+using StarAgent.IntegrationTests.Fixtures;
+using StarAgent.LLM;
+using StarAgent.Tools;
+
+namespace StarAgent.IntegrationTests.AgentLoop;
+
+public class AgentLoopToolExecutionTests : IDisposable
+{
+    private readonly TestFileHelper _files = new();
+    private readonly ToolRegistry _registry = new();
+    private readonly AgentOptions _agentOptions = new() { MaxIterations = 10, SystemPrompt = "Test" };
+    private readonly LlmOptions _llmOptions = new() { MaxTokens = 1024 };
+
+    public AgentLoopToolExecutionTests()
+    {
+        _registry.Register(new ReadFileTool());
+        _registry.Register(new WriteFileTool());
+        _registry.Register(new ListFilesTool());
+        _registry.Register(new ExecutePowerShellTool());
+    }
+
+    private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeChatClient client, TestUserInterface ui)
+        => new(client, _registry, _agentOptions, _llmOptions, ui);
+
+    [Fact]
+    public async Task Should_Execute_ReadFile_And_Return_Content()
+    {
+        var filePath = _files.CreateFile("read_test.txt", "file content here");
+
+        var client = new FakeChatClient();
+        client.EnqueueToolCallResponse("read_file", "call-1",
+            new Dictionary<string, object?> { ["path"] = filePath });
+        client.EnqueueTextResponse("The file contains: file content here");
+
+        var ui = new TestUserInterface("read the file", "exit");
+        var agent = CreateAgent(client, ui);
+        await agent.RunAsync(CancellationToken.None);
+
+        // LLM 被调用 2 次：工具调用 + 工具结果后的跟进
+        Assert.Equal(2, client.ReceivedCalls.Count);
+
+        // 第 2 次调用应包含 Tool 角色的消息（含文件内容）
+        var secondCall = client.ReceivedCalls[1];
+        var toolMsg = secondCall.FirstOrDefault(m => m.Role == ChatRole.Tool);
+        Assert.NotNull(toolMsg);
+        var resultContent = toolMsg!.Contents.OfType<FunctionResultContent>().First();
+        Assert.Contains("file content here", resultContent.Result?.ToString());
+    }
+
+    [Fact]
+    public async Task Should_Execute_WriteFile_And_Confirm()
+    {
+        var filePath = _files.GetPath("write_test.txt");
+
+        var client = new FakeChatClient();
+        client.EnqueueToolCallResponse("write_file", "call-1",
+            new Dictionary<string, object?> { ["path"] = filePath, ["content"] = "new content" });
+        client.EnqueueTextResponse("File created successfully.");
+
+        var ui = new TestUserInterface("create a file", "exit");
+        var agent = CreateAgent(client, ui);
+        await agent.RunAsync(CancellationToken.None);
+
+        // 文件应实际被创建
+        Assert.True(File.Exists(filePath));
+        Assert.Equal("new content", await File.ReadAllTextAsync(filePath));
+    }
+
+    [Fact]
+    public async Task Should_Execute_ListFiles_On_Real_Directory()
+    {
+        _files.CreateFile("file_a.txt", "a");
+        _files.CreateFile("file_b.txt", "b");
+
+        var client = new FakeChatClient();
+        client.EnqueueToolCallResponse("list_files", "call-1",
+            new Dictionary<string, object?> { ["path"] = _files.BasePath });
+        client.EnqueueTextResponse("Found 2 files.");
+
+        var ui = new TestUserInterface("list the directory", "exit");
+        var agent = CreateAgent(client, ui);
+        await agent.RunAsync(CancellationToken.None);
+
+        // 验证工具结果包含文件名
+        var secondCall = client.ReceivedCalls[1];
+        var toolMsg = secondCall.First(m => m.Role == ChatRole.Tool);
+        var result = toolMsg.Contents.OfType<FunctionResultContent>().First().Result?.ToString();
+        Assert.Contains("file_a.txt", result);
+        Assert.Contains("file_b.txt", result);
+    }
+
+    [Fact]
+    public async Task Should_Execute_PowerShell_Command()
+    {
+        var client = new FakeChatClient();
+        client.EnqueueToolCallResponse("execute_powershell", "call-1",
+            new Dictionary<string, object?> { ["command"] = "Write-Output 'agent-ps-test'" });
+        client.EnqueueTextResponse("The output was: agent-ps-test");
+
+        var ui = new TestUserInterface("run a command", "exit");
+        var agent = CreateAgent(client, ui);
+        await agent.RunAsync(CancellationToken.None);
+
+        var secondCall = client.ReceivedCalls[1];
+        var toolMsg = secondCall.First(m => m.Role == ChatRole.Tool);
+        var result = toolMsg.Contents.OfType<FunctionResultContent>().First().Result?.ToString();
+        Assert.Contains("agent-ps-test", result);
+    }
+
+    [Fact]
+    public async Task Should_Handle_Tool_Execution_Error()
+    {
+        var client = new FakeChatClient();
+        client.EnqueueToolCallResponse("read_file", "call-1",
+            new Dictionary<string, object?> { ["path"] = _files.GetPath("nonexistent.txt") });
+        client.EnqueueTextResponse("Sorry, file not found.");
+
+        var ui = new TestUserInterface("read missing file", "exit");
+        var agent = CreateAgent(client, ui);
+        await agent.RunAsync(CancellationToken.None);
+
+        // Agent 不应崩溃，LLM 应收到错误信息
+        Assert.Equal(2, client.ReceivedCalls.Count);
+        var secondCall = client.ReceivedCalls[1];
+        var toolMsg = secondCall.First(m => m.Role == ChatRole.Tool);
+        var result = toolMsg.Contents.OfType<FunctionResultContent>().First().Result?.ToString();
+        Assert.Contains("not found", result, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Should_Execute_Multiple_Tools_In_Sequence()
+    {
+        var filePath = _files.GetPath("seq_test.txt");
+
+        var client = new FakeChatClient();
+        // 第 1 轮：写文件
+        client.EnqueueToolCallResponse("write_file", "call-1",
+            new Dictionary<string, object?> { ["path"] = filePath, ["content"] = "sequential data" });
+        // 第 2 轮：读文件
+        client.EnqueueToolCallResponse("read_file", "call-2",
+            new Dictionary<string, object?> { ["path"] = filePath });
+        // 第 3 轮：文本响应
+        client.EnqueueTextResponse("Done! The file says: sequential data");
+
+        var ui = new TestUserInterface("write then read", "exit");
+        var agent = CreateAgent(client, ui);
+        await agent.RunAsync(CancellationToken.None);
+
+        // 3 次 LLM 调用
+        Assert.Equal(3, client.ReceivedCalls.Count);
+
+        // 文件应存在且内容正确
+        Assert.True(File.Exists(filePath));
+        Assert.Equal("sequential data", await File.ReadAllTextAsync(filePath));
+
+        // 第 3 次调用应包含读文件的结果
+        var thirdCall = client.ReceivedCalls[2];
+        var toolMsgs = thirdCall.Where(m => m.Role == ChatRole.Tool).ToList();
+        Assert.Equal(2, toolMsgs.Count);
+    }
+
+    public void Dispose() => _files.Dispose();
+}
