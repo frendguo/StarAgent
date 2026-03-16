@@ -1,5 +1,4 @@
 using System.Text;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using StarAgent.AgentLoop;
@@ -70,10 +69,10 @@ using var loggerFactory = LoggerFactory.Create(builder =>
 });
 
 // 创建 LLM 客户端
-IChatClient chatClient;
+ILlmClient llmClient;
 try
 {
-    chatClient = LlmClientFactory.Create(llmOptions, loggerFactory.CreateLogger(typeof(LlmClientFactory).FullName!));
+    llmClient = LlmClientFactory.Create(llmOptions, loggerFactory.CreateLogger<StarAgent.LLM.AnthropicLlmClient>());
 }
 catch (NotSupportedException ex)
 {
@@ -106,7 +105,7 @@ Console.WriteLine("Type 'exit' or 'quit' to exit, or press Ctrl+C.");
 Console.WriteLine();
 
 // 创建 Agent Loop
-var agent = new StarAgent.AgentLoop.AgentLoop(chatClient, toolRegistry, agentOptions, llmOptions, ui,
+var agent = new StarAgent.AgentLoop.AgentLoop(llmClient, toolRegistry, agentOptions, llmOptions, ui,
     loggerFactory.CreateLogger<StarAgent.AgentLoop.AgentLoop>());
 
 // Ctrl+C 优雅退出

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using StarAgent.LLM;
 using StarAgent.Tools;
@@ -8,24 +7,31 @@ namespace StarAgent.AgentLoop;
 
 public class AgentLoop
 {
-    private readonly IChatClient _chatClient;
+    private readonly ILlmClient _llmClient;
     private readonly ToolRegistry _toolRegistry;
     private readonly AgentOptions _options;
     private readonly LlmOptions _llmOptions;
     private readonly ConversationHistory _history;
     private readonly IUserInterface _ui;
-    private readonly IList<AITool> _aiTools;
+    private readonly IList<LlmToolDefinition> _toolDefinitions;
     private readonly ILogger<AgentLoop> _logger;
 
-    public AgentLoop(IChatClient chatClient, ToolRegistry toolRegistry, AgentOptions agentOptions, LlmOptions llmOptions, IUserInterface ui, ILogger<AgentLoop> logger)
+    public AgentLoop(ILlmClient llmClient, ToolRegistry toolRegistry, AgentOptions agentOptions, LlmOptions llmOptions, IUserInterface ui, ILogger<AgentLoop> logger)
     {
-        _chatClient = chatClient;
+        _llmClient = llmClient;
         _toolRegistry = toolRegistry;
         _options = agentOptions;
         _llmOptions = llmOptions;
         _history = new ConversationHistory(agentOptions.SystemPrompt);
         _ui = ui;
-        _aiTools = toolRegistry.GetAITools();
+        _toolDefinitions = toolRegistry.GetAll()
+            .Select(t => new LlmToolDefinition
+            {
+                Name = t.Name,
+                Description = t.Description,
+                InputSchema = t.ParameterSchema
+            })
+            .ToList();
         _logger = logger;
     }
 
@@ -42,86 +48,127 @@ public class AgentLoop
 
             // 2. Agent 内循环（处理工具调用）
             var iterations = 0;
+            var requestOptions = new LlmRequestOptions
+            {
+                SystemPrompt = _history.SystemPrompt,
+                MaxTokens = _llmOptions.MaxTokens,
+                Tools = _toolDefinitions
+            };
             while (iterations < _options.MaxIterations)
             {
                 iterations++;
-
-                // 3. 调用 LLM
                 _logger.LogDebug("Calling LLM, iteration={Iteration}, messageCount={Count}",
                     iterations, _history.MessageCount);
 
-                var chatOptions = new ChatOptions
-                {
-                    Tools = _aiTools,
-                    MaxOutputTokens = _llmOptions.MaxTokens
-                };
-
-                ChatResponse response;
+                LlmResponse? llmResponse = null;
+                bool hasTextOutput = false;
+                bool hasThinkingOutput = false;
                 try
                 {
-                    var updates = new List<ChatResponseUpdate>();
-                    bool hasTextOutput = false;
-
-                    await foreach (var update in _chatClient.GetStreamingResponseAsync(
-                        _history.GetMessages(), chatOptions, ct))
+                    await foreach (var ev in _llmClient.StreamAsync(
+                        _history.GetMessages(), requestOptions, ct))
                     {
-                        if (!string.IsNullOrEmpty(update.Text))
+                        switch (ev)
                         {
-                            _ui.Write(update.Text);
-                            hasTextOutput = true;
+                            case ThinkingDeltaEvent thinking:
+                                if (!hasThinkingOutput)
+                                {
+                                    _ui.WriteLine("[思考中]");
+                                    hasThinkingOutput = true;
+                                }
+                                _ui.Write(thinking.Thinking);
+                                break;
+
+                            case TextDeltaEvent text:
+                                if (hasThinkingOutput && !hasTextOutput)
+                                {
+                                    _ui.WriteLine("");
+                                    _ui.WriteLine("[回答]");
+                                }
+                                _ui.Write(text.Text);
+                                hasTextOutput = true;
+                                break;
+
+                            case ToolUseStartEvent toolStart:
+                                _logger.LogInformation("Tool call started: {ToolName} (id={Id})",
+                                    toolStart.Name, toolStart.Id);
+                                break;
+
+                            case MessageCompleteEvent complete:
+                                llmResponse = complete.Response;
+                                _logger.LogInformation("Stream completed: stopReason={StopReason}, input={Input}, output={Output}",
+                                    complete.Response.StopReason, complete.Response.InputTokens, complete.Response.OutputTokens);
+                                break;
                         }
-                        updates.Add(update);
                     }
 
-                    if (hasTextOutput)
+                    if (hasTextOutput || hasThinkingOutput)
                     {
                         _ui.WriteLine("");
                     }
-
-                    response = updates.ToChatResponse();
                 }
                 catch (OperationCanceledException)
                 {
                     return;
                 }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error during LLM streaming call");
+                    _ui.WriteLine($"[Error] LLM call failed: {ex.Message}");
+                    break;
+                }
+
+                if (llmResponse is null)
+                {
+                    _logger.LogWarning("No response received from LLM");
+                    break;
+                }
 
                 // 添加助手响应到历史
-                _history.AddResponse(response);
+                _history.AddAssistantResponse(llmResponse);
 
                 // 4. 提取工具调用
-                var lastMessage = response.Messages[^1];
-                var toolCalls = lastMessage.Contents
-                    .OfType<FunctionCallContent>()
+                var toolCalls = llmResponse.ContentBlocks
+                    .OfType<ToolCallBlock>()
                     .ToList();
-
-                _logger.LogInformation("LLM response received, iteration={Iteration}, toolCallCount={Count}",
-                    iterations, toolCalls.Count);
 
                 if (toolCalls.Count == 0)
                 {
-                    // 纯文本响应，退出内循环
                     break;
                 }
 
                 // 5. 执行工具调用
-                var resultContents = new List<AIContent>();
+                var toolResults = new List<ToolResultBlock>();
                 foreach (var toolCall in toolCalls)
                 {
-                    var argsJson = toolCall.Arguments is { Count: > 0 }
-                        ? JsonSerializer.Serialize(toolCall.Arguments)
-                        : "";
-                    _ui.WriteLine($"[{toolCall.Name}]({argsJson})");
-                    _logger.LogInformation("Executing tool {ToolName} with args {Args}", toolCall.Name, argsJson);
-                    var result = await _toolRegistry.ExecuteAsync(
-                        toolCall.Name, toolCall.Arguments, ct);
-                    _logger.LogInformation("Tool {ToolName} completed, isError={IsError}", toolCall.Name, result.IsError);
-                    resultContents.Add(
-                        new FunctionResultContent(toolCall.CallId, result.Content));
+                    IDictionary<string, object?> args;
+                    try
+                    {
+                        args = string.IsNullOrEmpty(toolCall.InputJson) || toolCall.InputJson == "{}"
+                            ? new Dictionary<string, object?>()
+                            : DeserializeToolArgs(toolCall.InputJson);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to deserialize tool args for {ToolName}, using empty args", toolCall.Name);
+                        args = new Dictionary<string, object?>();
+                    }
+
+                    var displayJson = toolCall.InputJson is "{}" or null or "" ? "" : toolCall.InputJson;
+                    _ui.WriteLine($"[{toolCall.Name}]({displayJson})");
+                    _logger.LogInformation("Executing tool {ToolName} with args {Args}", toolCall.Name, displayJson);
+
+                    var result = await _toolRegistry.ExecuteAsync(toolCall.Name, args, ct);
+                    _logger.LogInformation("Tool {ToolName} completed, isError={IsError}, result={Result}",
+                        toolCall.Name, result.IsError,
+                        result.Content.Length > 200 ? result.Content[..200] + "..." : result.Content);
+
+                    toolResults.Add(new ToolResultBlock(toolCall.Id, result.Content, result.IsError));
                     _ui.WriteLine($"[{toolCall.Name}] Done.");
                 }
 
                 // 6. 将工具结果添加到历史
-                _history.AddToolResults(resultContents);
+                _history.AddToolResults(toolResults);
 
                 // 继续内循环，让 LLM 处理工具结果
             }
@@ -135,5 +182,25 @@ public class AgentLoop
         }
 
         _logger.LogInformation("Agent loop ended");
+    }
+
+    private static IDictionary<string, object?> DeserializeToolArgs(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var result = new Dictionary<string, object?>();
+        foreach (var prop in doc.RootElement.EnumerateObject())
+        {
+            result[prop.Name] = prop.Value.ValueKind switch
+            {
+                JsonValueKind.String => prop.Value.GetString(),
+                JsonValueKind.Number when prop.Value.TryGetInt64(out var l) => l,
+                JsonValueKind.Number => prop.Value.GetDouble(),
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                JsonValueKind.Null => null,
+                _ => prop.Value.Clone()
+            };
+        }
+        return result;
     }
 }

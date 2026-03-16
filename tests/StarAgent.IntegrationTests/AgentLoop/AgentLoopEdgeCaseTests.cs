@@ -1,4 +1,3 @@
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using StarAgent.AgentLoop;
 using StarAgent.IntegrationTests.Fixtures;
@@ -22,7 +21,7 @@ public class AgentLoopEdgeCaseTests : IDisposable
         _registry.Register(new ExecutePowerShellTool());
     }
 
-    private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeChatClient client, TestUserInterface ui)
+    private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeLlmClient client, TestUserInterface ui)
         => new(client, _registry, _agentOptions, _llmOptions, ui,
             NullLogger<StarAgent.AgentLoop.AgentLoop>.Instance);
 
@@ -32,7 +31,7 @@ public class AgentLoopEdgeCaseTests : IDisposable
         _agentOptions.MaxIterations = 3;
         var filePath = _files.CreateFile("max_iter.txt", "data");
 
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         // 始终返回工具调用，不返回文本
         for (var i = 0; i < 3; i++)
         {
@@ -53,7 +52,7 @@ public class AgentLoopEdgeCaseTests : IDisposable
     [Fact]
     public async Task Should_Handle_Cancellation_During_Tool_Execution()
     {
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         // 返回一个会长时间运行的 PowerShell 命令
         client.EnqueueToolCallResponse("execute_powershell", "call-1",
             new Dictionary<string, object?> { ["command"] = "Start-Sleep -Seconds 30", ["timeout"] = 2000 });
@@ -74,7 +73,7 @@ public class AgentLoopEdgeCaseTests : IDisposable
     [Fact]
     public async Task Should_Handle_Empty_Input_Between_Valid_Inputs()
     {
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         client.EnqueueTextResponse("Hello!");
 
         var ui = new TestUserInterface("", "   ", "valid input", "exit");
@@ -83,14 +82,15 @@ public class AgentLoopEdgeCaseTests : IDisposable
 
         // 空输入被跳过，仅 "valid input" 触发 LLM 调用
         Assert.Single(client.ReceivedCalls);
-        var userMsg = client.ReceivedCalls[0].First(m => m.Role == ChatRole.User);
-        Assert.Contains("valid input", userMsg.Text);
+        var userMsg = client.ReceivedCalls[0].First(m => m.Role == LlmRole.User);
+        var textBlock = userMsg.Content.OfType<TextBlock>().First();
+        Assert.Contains("valid input", textBlock.Text);
     }
 
     [Fact]
     public async Task Should_Handle_PowerShell_Timeout_Gracefully()
     {
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         client.EnqueueToolCallResponse("execute_powershell", "call-1",
             new Dictionary<string, object?> { ["command"] = "Start-Sleep -Seconds 60", ["timeout"] = 2000 });
         client.EnqueueTextResponse("The command timed out.");
@@ -101,15 +101,15 @@ public class AgentLoopEdgeCaseTests : IDisposable
 
         // 应收到超时错误
         var secondCall = client.ReceivedCalls[1];
-        var toolMsg = secondCall.First(m => m.Role == ChatRole.Tool);
-        var result = toolMsg.Contents.OfType<FunctionResultContent>().First().Result?.ToString();
-        Assert.Contains("timed out", result, StringComparison.OrdinalIgnoreCase);
+        var toolResultMsg = secondCall.First(m => m.Content.OfType<ToolResultBlock>().Any());
+        var result = toolResultMsg.Content.OfType<ToolResultBlock>().First();
+        Assert.Contains("timed out", result.Content, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
     public async Task Should_Exit_On_Null_Input()
     {
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         // 不入队任何响应——ReadInput 直接返回 null
 
         var ui = new TestUserInterface(new string?[] { null }!);

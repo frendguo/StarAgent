@@ -1,4 +1,3 @@
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using StarAgent.AgentLoop;
 using StarAgent.IntegrationTests.Fixtures;
@@ -22,14 +21,14 @@ public class AgentLoopMultiTurnTests : IDisposable
         _registry.Register(new ExecutePowerShellTool());
     }
 
-    private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeChatClient client, TestUserInterface ui)
+    private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeLlmClient client, TestUserInterface ui)
         => new(client, _registry, _agentOptions, _llmOptions, ui,
             NullLogger<StarAgent.AgentLoop.AgentLoop>.Instance);
 
     [Fact]
     public async Task Should_Maintain_Context_Across_Turns()
     {
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         // 第 1 轮对话
         client.EnqueueTextResponse("I'm assistant, turn 1.");
         // 第 2 轮对话
@@ -43,11 +42,10 @@ public class AgentLoopMultiTurnTests : IDisposable
 
         // 第 2 次调用应包含第 1 轮的完整对话历史
         var secondCall = client.ReceivedCalls[1];
-        // System + User("question 1") + Assistant("turn 1") + User("question 2")
-        Assert.True(secondCall.Count >= 4);
-        Assert.Equal(ChatRole.System, secondCall[0].Role);
+        // User("question 1") + Assistant("turn 1") + User("question 2")
+        Assert.True(secondCall.Count >= 3);
 
-        var userMessages = secondCall.Where(m => m.Role == ChatRole.User).ToList();
+        var userMessages = secondCall.Where(m => m.Role == LlmRole.User).ToList();
         Assert.Equal(2, userMessages.Count);
     }
 
@@ -56,7 +54,7 @@ public class AgentLoopMultiTurnTests : IDisposable
     {
         var filePath = _files.CreateFile("history_test.txt", "history content");
 
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         // 第 1 轮：触发工具调用
         client.EnqueueToolCallResponse("read_file", "call-1",
             new Dictionary<string, object?> { ["path"] = filePath });
@@ -72,12 +70,11 @@ public class AgentLoopMultiTurnTests : IDisposable
         Assert.Equal(3, client.ReceivedCalls.Count);
         var thirdCall = client.ReceivedCalls[2];
 
-        var hasToolRole = thirdCall.Any(m => m.Role == ChatRole.Tool);
-        Assert.True(hasToolRole, "Second turn should see tool results from first turn in history");
+        var hasToolResult = thirdCall.Any(m => m.Content.OfType<ToolResultBlock>().Any());
+        Assert.True(hasToolResult, "Second turn should see tool results from first turn in history");
 
-        var hasFunctionCall = thirdCall.Any(m =>
-            m.Contents.OfType<FunctionCallContent>().Any());
-        Assert.True(hasFunctionCall, "Second turn should see function call from first turn in history");
+        var hasToolCall = thirdCall.Any(m => m.Content.OfType<ToolCallBlock>().Any());
+        Assert.True(hasToolCall, "Second turn should see tool call from first turn in history");
     }
 
     [Fact]
@@ -86,7 +83,7 @@ public class AgentLoopMultiTurnTests : IDisposable
         _files.CreateFile("multi_a.txt", "content A");
         var pathB = _files.GetPath("multi_b.txt");
 
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         // 一次返回 2 个工具调用
         client.EnqueueMultiToolCallResponse(
             ("read_file", "call-1", new Dictionary<string, object?> { ["path"] = _files.GetPath("multi_a.txt") }),
@@ -104,8 +101,8 @@ public class AgentLoopMultiTurnTests : IDisposable
 
         // 第 2 次 LLM 调用应收到 2 个工具结果
         var secondCall = client.ReceivedCalls[1];
-        var toolMsg = secondCall.First(m => m.Role == ChatRole.Tool);
-        var results = toolMsg.Contents.OfType<FunctionResultContent>().ToList();
+        var toolResultMsg = secondCall.First(m => m.Content.OfType<ToolResultBlock>().Any());
+        var results = toolResultMsg.Content.OfType<ToolResultBlock>().ToList();
         Assert.Equal(2, results.Count);
     }
 
@@ -114,7 +111,7 @@ public class AgentLoopMultiTurnTests : IDisposable
     {
         var filePath = _files.GetPath("chained.txt");
 
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         // 迭代 1：写文件
         client.EnqueueToolCallResponse("write_file", "call-1",
             new Dictionary<string, object?> { ["path"] = filePath, ["content"] = "chained data" });
@@ -133,9 +130,11 @@ public class AgentLoopMultiTurnTests : IDisposable
 
         // 第 3 次调用应包含读取结果（含 "chained data"）
         var thirdCall = client.ReceivedCalls[2];
-        var toolMsgs = thirdCall.Where(m => m.Role == ChatRole.Tool).ToList();
-        var lastToolResult = toolMsgs[^1].Contents.OfType<FunctionResultContent>().First();
-        Assert.Contains("chained data", lastToolResult.Result?.ToString());
+        var toolResults = thirdCall
+            .SelectMany(m => m.Content.OfType<ToolResultBlock>())
+            .ToList();
+        var lastResult = toolResults[^1];
+        Assert.Contains("chained data", lastResult.Content);
     }
 
     public void Dispose() => _files.Dispose();

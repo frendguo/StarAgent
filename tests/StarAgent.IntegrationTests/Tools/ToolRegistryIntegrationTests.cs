@@ -48,16 +48,15 @@ public class ToolRegistryIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void Should_Generate_Valid_AITools_For_All_Tools()
+    public void Should_Return_All_Registered_Tools()
     {
-        var aiTools = _registry.GetAITools();
+        var allTools = _registry.GetAll();
 
-        Assert.Equal(4, aiTools.Count);
-        foreach (var aiTool in aiTools)
+        Assert.Equal(4, allTools.Count);
+        foreach (var tool in allTools)
         {
-            var func = Assert.IsType<ToolAIFunction>(aiTool);
-            Assert.False(string.IsNullOrEmpty(func.Name));
-            Assert.False(string.IsNullOrEmpty(func.Description));
+            Assert.False(string.IsNullOrEmpty(tool.Name));
+            Assert.False(string.IsNullOrEmpty(tool.Description));
         }
     }
 

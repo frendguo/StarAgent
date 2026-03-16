@@ -1,4 +1,3 @@
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using StarAgent.AgentLoop;
 using StarAgent.IntegrationTests.Fixtures;
@@ -22,7 +21,7 @@ public class AgentLoopToolExecutionTests : IDisposable
         _registry.Register(new ExecutePowerShellTool());
     }
 
-    private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeChatClient client, TestUserInterface ui)
+    private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeLlmClient client, TestUserInterface ui)
         => new(client, _registry, _agentOptions, _llmOptions, ui,
             NullLogger<StarAgent.AgentLoop.AgentLoop>.Instance);
 
@@ -31,7 +30,7 @@ public class AgentLoopToolExecutionTests : IDisposable
     {
         var filePath = _files.CreateFile("read_test.txt", "file content here");
 
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         client.EnqueueToolCallResponse("read_file", "call-1",
             new Dictionary<string, object?> { ["path"] = filePath });
         client.EnqueueTextResponse("The file contains: file content here");
@@ -43,12 +42,12 @@ public class AgentLoopToolExecutionTests : IDisposable
         // LLM 被调用 2 次：工具调用 + 工具结果后的跟进
         Assert.Equal(2, client.ReceivedCalls.Count);
 
-        // 第 2 次调用应包含 Tool 角色的消息（含文件内容）
+        // 第 2 次调用应包含工具结果消息（含文件内容）
         var secondCall = client.ReceivedCalls[1];
-        var toolMsg = secondCall.FirstOrDefault(m => m.Role == ChatRole.Tool);
-        Assert.NotNull(toolMsg);
-        var resultContent = toolMsg!.Contents.OfType<FunctionResultContent>().First();
-        Assert.Contains("file content here", resultContent.Result?.ToString());
+        var toolResultMsg = secondCall.FirstOrDefault(m => m.Content.OfType<ToolResultBlock>().Any());
+        Assert.NotNull(toolResultMsg);
+        var resultContent = toolResultMsg!.Content.OfType<ToolResultBlock>().First();
+        Assert.Contains("file content here", resultContent.Content);
     }
 
     [Fact]
@@ -56,7 +55,7 @@ public class AgentLoopToolExecutionTests : IDisposable
     {
         var filePath = _files.GetPath("write_test.txt");
 
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         client.EnqueueToolCallResponse("write_file", "call-1",
             new Dictionary<string, object?> { ["path"] = filePath, ["content"] = "new content" });
         client.EnqueueTextResponse("File created successfully.");
@@ -76,7 +75,7 @@ public class AgentLoopToolExecutionTests : IDisposable
         _files.CreateFile("file_a.txt", "a");
         _files.CreateFile("file_b.txt", "b");
 
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         client.EnqueueToolCallResponse("list_files", "call-1",
             new Dictionary<string, object?> { ["path"] = _files.BasePath });
         client.EnqueueTextResponse("Found 2 files.");
@@ -87,16 +86,16 @@ public class AgentLoopToolExecutionTests : IDisposable
 
         // 验证工具结果包含文件名
         var secondCall = client.ReceivedCalls[1];
-        var toolMsg = secondCall.First(m => m.Role == ChatRole.Tool);
-        var result = toolMsg.Contents.OfType<FunctionResultContent>().First().Result?.ToString();
-        Assert.Contains("file_a.txt", result);
-        Assert.Contains("file_b.txt", result);
+        var toolResultMsg = secondCall.First(m => m.Content.OfType<ToolResultBlock>().Any());
+        var result = toolResultMsg.Content.OfType<ToolResultBlock>().First();
+        Assert.Contains("file_a.txt", result.Content);
+        Assert.Contains("file_b.txt", result.Content);
     }
 
     [Fact]
     public async Task Should_Execute_PowerShell_Command()
     {
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         client.EnqueueToolCallResponse("execute_powershell", "call-1",
             new Dictionary<string, object?> { ["command"] = "Write-Output 'agent-ps-test'" });
         client.EnqueueTextResponse("The output was: agent-ps-test");
@@ -106,15 +105,15 @@ public class AgentLoopToolExecutionTests : IDisposable
         await agent.RunAsync(CancellationToken.None);
 
         var secondCall = client.ReceivedCalls[1];
-        var toolMsg = secondCall.First(m => m.Role == ChatRole.Tool);
-        var result = toolMsg.Contents.OfType<FunctionResultContent>().First().Result?.ToString();
-        Assert.Contains("agent-ps-test", result);
+        var toolResultMsg = secondCall.First(m => m.Content.OfType<ToolResultBlock>().Any());
+        var result = toolResultMsg.Content.OfType<ToolResultBlock>().First();
+        Assert.Contains("agent-ps-test", result.Content);
     }
 
     [Fact]
     public async Task Should_Handle_Tool_Execution_Error()
     {
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         client.EnqueueToolCallResponse("read_file", "call-1",
             new Dictionary<string, object?> { ["path"] = _files.GetPath("nonexistent.txt") });
         client.EnqueueTextResponse("Sorry, file not found.");
@@ -126,9 +125,9 @@ public class AgentLoopToolExecutionTests : IDisposable
         // Agent 不应崩溃，LLM 应收到错误信息
         Assert.Equal(2, client.ReceivedCalls.Count);
         var secondCall = client.ReceivedCalls[1];
-        var toolMsg = secondCall.First(m => m.Role == ChatRole.Tool);
-        var result = toolMsg.Contents.OfType<FunctionResultContent>().First().Result?.ToString();
-        Assert.Contains("not found", result, StringComparison.OrdinalIgnoreCase);
+        var toolResultMsg = secondCall.First(m => m.Content.OfType<ToolResultBlock>().Any());
+        var result = toolResultMsg.Content.OfType<ToolResultBlock>().First();
+        Assert.Contains("not found", result.Content, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -136,7 +135,7 @@ public class AgentLoopToolExecutionTests : IDisposable
     {
         var filePath = _files.GetPath("seq_test.txt");
 
-        var client = new FakeChatClient();
+        var client = new FakeLlmClient();
         // 第 1 轮：写文件
         client.EnqueueToolCallResponse("write_file", "call-1",
             new Dictionary<string, object?> { ["path"] = filePath, ["content"] = "sequential data" });
@@ -157,10 +156,10 @@ public class AgentLoopToolExecutionTests : IDisposable
         Assert.True(File.Exists(filePath));
         Assert.Equal("sequential data", await File.ReadAllTextAsync(filePath));
 
-        // 第 3 次调用应包含读文件的结果
+        // 第 3 次调用应包含 2 组工具结果
         var thirdCall = client.ReceivedCalls[2];
-        var toolMsgs = thirdCall.Where(m => m.Role == ChatRole.Tool).ToList();
-        Assert.Equal(2, toolMsgs.Count);
+        var toolResultMsgs = thirdCall.Where(m => m.Content.OfType<ToolResultBlock>().Any()).ToList();
+        Assert.Equal(2, toolResultMsgs.Count);
     }
 
     public void Dispose() => _files.Dispose();

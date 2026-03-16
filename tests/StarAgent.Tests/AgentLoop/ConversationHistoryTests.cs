@@ -1,19 +1,17 @@
-using Microsoft.Extensions.AI;
 using StarAgent.AgentLoop;
+using StarAgent.LLM;
 
 namespace StarAgent.Tests.AgentLoop;
 
 public class ConversationHistoryTests
 {
     [Fact]
-    public void Should_Include_SystemPrompt_First()
+    public void Should_Store_SystemPrompt()
     {
         var history = new ConversationHistory("You are a test assistant.");
-        var messages = history.GetMessages();
-
-        Assert.NotEmpty(messages);
-        Assert.Equal(ChatRole.System, messages[0].Role);
-        Assert.Contains("test assistant", messages[0].Text);
+        Assert.Equal("You are a test assistant.", history.SystemPrompt);
+        // Messages list should be empty initially
+        Assert.Empty(history.GetMessages());
     }
 
     [Fact]
@@ -22,17 +20,21 @@ public class ConversationHistoryTests
         var history = new ConversationHistory("system");
         history.AddUserMessage("user1");
 
-        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, "assistant1"));
-        history.AddResponse(response);
+        var response = new LlmResponse
+        {
+            ContentBlocks = [new TextBlock("assistant1")],
+            StopReason = "end_turn"
+        };
+        history.AddAssistantResponse(response);
 
         history.AddUserMessage("user2");
 
         var messages = history.GetMessages();
 
-        Assert.Equal(ChatRole.System, messages[0].Role);
-        Assert.Equal(ChatRole.User, messages[1].Role);
-        Assert.Equal(ChatRole.Assistant, messages[2].Role);
-        Assert.Equal(ChatRole.User, messages[3].Role);
+        Assert.Equal(3, messages.Count);
+        Assert.Equal(LlmRole.User, messages[0].Role);
+        Assert.Equal(LlmRole.Assistant, messages[1].Role);
+        Assert.Equal(LlmRole.User, messages[2].Role);
     }
 
     [Fact]
@@ -44,8 +46,8 @@ public class ConversationHistoryTests
         history.Clear();
 
         var messages = history.GetMessages();
-        // Should only contain the system prompt
-        Assert.Single(messages);
-        Assert.Equal(ChatRole.System, messages[0].Role);
+        Assert.Empty(messages);
+        // System prompt should still be accessible
+        Assert.Equal("system prompt", history.SystemPrompt);
     }
 }

@@ -1,40 +1,36 @@
-using Microsoft.Extensions.AI;
+using StarAgent.LLM;
 
 namespace StarAgent.AgentLoop;
 
 public class ConversationHistory
 {
-    private readonly List<ChatMessage> _messages = new();
-    private readonly ChatMessage _systemMessage;
+    private readonly List<LlmMessage> _messages = new();
+
+    public string SystemPrompt { get; }
 
     public ConversationHistory(string systemPrompt)
     {
-        _systemMessage = new ChatMessage(ChatRole.System, systemPrompt);
+        SystemPrompt = systemPrompt;
     }
 
     public void AddUserMessage(string content)
     {
-        _messages.Add(new ChatMessage(ChatRole.User, content));
+        _messages.Add(LlmMessage.User(content));
     }
 
-    public void AddResponse(ChatResponse response)
+    public void AddAssistantResponse(LlmResponse response)
     {
-        _messages.AddMessages(response);
+        _messages.Add(LlmMessage.Assistant(response.ContentBlocks));
     }
 
-    public void AddToolResults(IList<AIContent> resultContents)
+    public void AddToolResults(IList<ToolResultBlock> results)
     {
-        _messages.Add(new ChatMessage(ChatRole.Tool, resultContents));
+        _messages.Add(LlmMessage.ToolResults(results));
     }
 
-    public int MessageCount => _messages.Count + 1; // +1 for system message
+    public int MessageCount => _messages.Count;
 
-    public IList<ChatMessage> GetMessages()
-    {
-        var messages = new List<ChatMessage>(_messages.Count + 1) { _systemMessage };
-        messages.AddRange(_messages);
-        return messages;
-    }
+    public IList<LlmMessage> GetMessages() => _messages.ToList();
 
     public void Clear()
     {

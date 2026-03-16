@@ -39,14 +39,14 @@ public class ToolRegistryTests
     }
 
     [Fact]
-    public void Should_Generate_AITool_Definitions()
+    public void Should_Return_All_Registered_Tools()
     {
         _registry.Register(CreateMockTool("tool_a"));
         _registry.Register(CreateMockTool("tool_b"));
 
-        var aiTools = _registry.GetAITools();
+        var allTools = _registry.GetAll();
 
-        Assert.Equal(2, aiTools.Count);
+        Assert.Equal(2, allTools.Count);
     }
 
     [Fact]

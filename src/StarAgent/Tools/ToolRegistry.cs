@@ -1,4 +1,3 @@
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
 namespace StarAgent.Tools;
@@ -51,12 +50,5 @@ public class ToolRegistry
             _logger?.LogError(ex, "Tool {ToolName} threw an exception", name);
             return new ToolResult($"Tool '{name}' failed: {ex.Message}", IsError: true);
         }
-    }
-
-    public IList<AITool> GetAITools()
-    {
-        return _tools.Values
-            .Select(tool => (AITool)new ToolAIFunction(tool))
-            .ToList();
     }
 }
