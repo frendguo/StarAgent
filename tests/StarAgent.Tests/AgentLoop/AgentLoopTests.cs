@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using StarAgent.AgentLoop;
 using StarAgent.LLM;
@@ -17,7 +18,8 @@ public class AgentLoopTests
 
     private StarAgent.AgentLoop.AgentLoop CreateAgent()
     {
-        return new StarAgent.AgentLoop.AgentLoop(_mockChatClient, _toolRegistry, _agentOptions, _llmOptions, _mockUi);
+        return new StarAgent.AgentLoop.AgentLoop(_mockChatClient, _toolRegistry, _agentOptions, _llmOptions, _mockUi,
+            NullLogger<StarAgent.AgentLoop.AgentLoop>.Instance);
     }
 
     private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncStream(

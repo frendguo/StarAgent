@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
 using StarAgent.AgentLoop;
 using StarAgent.IntegrationTests.Fixtures;
 using StarAgent.LLM;
@@ -22,7 +23,8 @@ public class AgentLoopToolExecutionTests : IDisposable
     }
 
     private StarAgent.AgentLoop.AgentLoop CreateAgent(FakeChatClient client, TestUserInterface ui)
-        => new(client, _registry, _agentOptions, _llmOptions, ui);
+        => new(client, _registry, _agentOptions, _llmOptions, ui,
+            NullLogger<StarAgent.AgentLoop.AgentLoop>.Instance);
 
     [Fact]
     public async Task Should_Execute_ReadFile_And_Return_Content()

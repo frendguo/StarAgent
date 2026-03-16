@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using StarAgent.LLM;
 using StarAgent.Tools;
 
@@ -14,8 +15,9 @@ public class AgentLoop
     private readonly ConversationHistory _history;
     private readonly IUserInterface _ui;
     private readonly IList<AITool> _aiTools;
+    private readonly ILogger<AgentLoop> _logger;
 
-    public AgentLoop(IChatClient chatClient, ToolRegistry toolRegistry, AgentOptions agentOptions, LlmOptions llmOptions, IUserInterface ui)
+    public AgentLoop(IChatClient chatClient, ToolRegistry toolRegistry, AgentOptions agentOptions, LlmOptions llmOptions, IUserInterface ui, ILogger<AgentLoop> logger)
     {
         _chatClient = chatClient;
         _toolRegistry = toolRegistry;
@@ -24,6 +26,7 @@ public class AgentLoop
         _history = new ConversationHistory(agentOptions.SystemPrompt);
         _ui = ui;
         _aiTools = toolRegistry.GetAITools();
+        _logger = logger;
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -44,6 +47,9 @@ public class AgentLoop
                 iterations++;
 
                 // 3. 调用 LLM
+                _logger.LogDebug("Calling LLM, iteration={Iteration}, messageCount={Count}",
+                    iterations, _history.MessageCount);
+
                 var chatOptions = new ChatOptions
                 {
                     Tools = _aiTools,
@@ -88,6 +94,9 @@ public class AgentLoop
                     .OfType<FunctionCallContent>()
                     .ToList();
 
+                _logger.LogInformation("LLM response received, iteration={Iteration}, toolCallCount={Count}",
+                    iterations, toolCalls.Count);
+
                 if (toolCalls.Count == 0)
                 {
                     // 纯文本响应，退出内循环
@@ -102,8 +111,10 @@ public class AgentLoop
                         ? JsonSerializer.Serialize(toolCall.Arguments)
                         : "";
                     _ui.WriteLine($"[{toolCall.Name}]({argsJson})");
+                    _logger.LogInformation("Executing tool {ToolName} with args {Args}", toolCall.Name, argsJson);
                     var result = await _toolRegistry.ExecuteAsync(
                         toolCall.Name, toolCall.Arguments, ct);
+                    _logger.LogInformation("Tool {ToolName} completed, isError={IsError}", toolCall.Name, result.IsError);
                     resultContents.Add(
                         new FunctionResultContent(toolCall.CallId, result.Content));
                     _ui.WriteLine($"[{toolCall.Name}] Done.");
@@ -118,8 +129,11 @@ public class AgentLoop
             // MaxIterations 耗尽时通知用户
             if (iterations >= _options.MaxIterations)
             {
+                _logger.LogWarning("Max iterations ({Max}) reached", _options.MaxIterations);
                 _ui.WriteLine($"Warning: Max iterations ({_options.MaxIterations}) reached. Stopping this round.");
             }
         }
+
+        _logger.LogInformation("Agent loop ended");
     }
 }

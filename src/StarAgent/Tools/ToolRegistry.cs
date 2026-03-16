@@ -1,10 +1,17 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace StarAgent.Tools;
 
 public class ToolRegistry
 {
     private readonly Dictionary<string, ITool> _tools = new();
+    private readonly ILogger<ToolRegistry>? _logger;
+
+    public ToolRegistry(ILogger<ToolRegistry>? logger = null)
+    {
+        _logger = logger;
+    }
 
     public void Register(ITool tool)
     {
@@ -12,6 +19,7 @@ public class ToolRegistry
         {
             throw new InvalidOperationException($"Tool '{tool.Name}' is already registered.");
         }
+        _logger?.LogDebug("Registered tool {ToolName}", tool.Name);
     }
 
     public ITool? GetTool(string name)
@@ -26,10 +34,23 @@ public class ToolRegistry
     {
         if (!_tools.TryGetValue(name, out var tool))
         {
+            _logger?.LogWarning("Tool not found: {ToolName}", name);
             return new ToolResult($"Tool '{name}' not found.", IsError: true);
         }
 
-        return await tool.ExecuteAsync(parameters ?? new Dictionary<string, object?>(), ct);
+        try
+        {
+            return await tool.ExecuteAsync(parameters ?? new Dictionary<string, object?>(), ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "Tool {ToolName} threw an exception", name);
+            return new ToolResult($"Tool '{name}' failed: {ex.Message}", IsError: true);
+        }
     }
 
     public IList<AITool> GetAITools()

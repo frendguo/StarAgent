@@ -1,12 +1,16 @@
 using Anthropic;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace StarAgent.LLM;
 
 public static class LlmClientFactory
 {
-    public static IChatClient Create(LlmOptions options)
+    public static IChatClient Create(LlmOptions options, ILogger? logger = null)
     {
+        logger?.LogInformation("Creating LLM client: Provider={Provider}, Model={Model}, BaseUrl={BaseUrl}",
+            options.Provider, options.Model, options.BaseUrl);
+
         return options.Provider switch
         {
             "Anthropic" => CreateAnthropicClient(options),

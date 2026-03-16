@@ -27,6 +27,8 @@ public class ConversationHistory
         _messages.Add(new ChatMessage(ChatRole.Tool, resultContents));
     }
 
+    public int MessageCount => _messages.Count + 1; // +1 for system message
+
     public IList<ChatMessage> GetMessages()
     {
         var messages = new List<ChatMessage>(_messages.Count + 1) { _systemMessage };
