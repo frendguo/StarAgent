@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using StarAgent.LLM;
 using StarAgent.Tools;
@@ -52,10 +53,26 @@ public class AgentLoop
                 ChatResponse response;
                 try
                 {
-                    response = await _chatClient.GetResponseAsync(
-                        _history.GetMessages(),
-                        chatOptions,
-                        ct);
+                    var updates = new List<ChatResponseUpdate>();
+                    bool hasTextOutput = false;
+
+                    await foreach (var update in _chatClient.GetStreamingResponseAsync(
+                        _history.GetMessages(), chatOptions, ct))
+                    {
+                        if (!string.IsNullOrEmpty(update.Text))
+                        {
+                            _ui.Write(update.Text);
+                            hasTextOutput = true;
+                        }
+                        updates.Add(update);
+                    }
+
+                    if (hasTextOutput)
+                    {
+                        _ui.WriteLine("");
+                    }
+
+                    response = updates.ToChatResponse();
                 }
                 catch (OperationCanceledException)
                 {
@@ -71,9 +88,6 @@ public class AgentLoop
                     .OfType<FunctionCallContent>()
                     .ToList();
 
-                // 先输出文本内容（如果有）
-                PrintTextContent(lastMessage);
-
                 if (toolCalls.Count == 0)
                 {
                     // 纯文本响应，退出内循环
@@ -84,12 +98,15 @@ public class AgentLoop
                 var resultContents = new List<AIContent>();
                 foreach (var toolCall in toolCalls)
                 {
-                    _ui.WriteLine($"[{toolCall.Name}] Executing...");
+                    var argsJson = toolCall.Arguments is { Count: > 0 }
+                        ? JsonSerializer.Serialize(toolCall.Arguments)
+                        : "";
+                    _ui.WriteLine($"[{toolCall.Name}]({argsJson})");
                     var result = await _toolRegistry.ExecuteAsync(
                         toolCall.Name, toolCall.Arguments, ct);
                     resultContents.Add(
                         new FunctionResultContent(toolCall.CallId, result.Content));
-                    _ui.WriteLine($"[{toolCall.Name}] Done");
+                    _ui.WriteLine($"[{toolCall.Name}] Done.");
                 }
 
                 // 6. 将工具结果添加到历史
@@ -102,17 +119,6 @@ public class AgentLoop
             if (iterations >= _options.MaxIterations)
             {
                 _ui.WriteLine($"Warning: Max iterations ({_options.MaxIterations}) reached. Stopping this round.");
-            }
-        }
-    }
-
-    private void PrintTextContent(ChatMessage message)
-    {
-        foreach (var content in message.Contents)
-        {
-            if (content is TextContent textContent && !string.IsNullOrEmpty(textContent.Text))
-            {
-                _ui.WriteLine(textContent.Text);
             }
         }
     }

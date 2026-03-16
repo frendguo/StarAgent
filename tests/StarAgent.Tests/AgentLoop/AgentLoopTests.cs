@@ -20,36 +20,48 @@ public class AgentLoopTests
         return new StarAgent.AgentLoop.AgentLoop(_mockChatClient, _toolRegistry, _agentOptions, _llmOptions, _mockUi);
     }
 
-    private static ChatResponse CreateTextResponse(string text)
+    private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncStream(
+        params ChatResponseUpdate[] updates)
     {
-        return new ChatResponse(new ChatMessage(ChatRole.Assistant, text));
+        foreach (var update in updates)
+        {
+            yield return update;
+        }
     }
 
-    private static ChatResponse CreateToolCallResponse(string toolName, string callId, IDictionary<string, object?>? arguments = null)
+    private static IAsyncEnumerable<ChatResponseUpdate> CreateTextStreamResponse(string text)
     {
-        var contents = new List<AIContent>
+        return ToAsyncStream(new ChatResponseUpdate
         {
-            new FunctionCallContent(callId, toolName, arguments ?? new Dictionary<string, object?>())
-        };
-        return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents));
+            Role = ChatRole.Assistant,
+            Contents = [new TextContent(text)]
+        });
+    }
+
+    private static IAsyncEnumerable<ChatResponseUpdate> CreateToolCallStreamResponse(
+        string toolName, string callId, IDictionary<string, object?>? arguments = null)
+    {
+        return ToAsyncStream(new ChatResponseUpdate
+        {
+            Role = ChatRole.Assistant,
+            Contents = [new FunctionCallContent(callId, toolName, arguments ?? new Dictionary<string, object?>())]
+        });
     }
 
     [Fact]
     public async Task Should_Stop_On_TextOnly_Response()
     {
-        // User inputs "hello", then "exit"
         _mockUi.ReadInput(Arg.Any<string>()).Returns("hello", "exit");
-        _mockChatClient.GetResponseAsync(
+        _mockChatClient.GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>())
-            .Returns(CreateTextResponse("Hi there!"));
+            .Returns(_ => CreateTextStreamResponse("Hi there!"));
 
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);
 
-        // Should have called LLM once for "hello"
-        await _mockChatClient.Received(1).GetResponseAsync(
+        _mockChatClient.Received(1).GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>());
@@ -58,7 +70,6 @@ public class AgentLoopTests
     [Fact]
     public async Task Should_Execute_Tool_And_Continue()
     {
-        // Register a mock tool
         var mockTool = Substitute.For<ITool>();
         mockTool.Name.Returns("test_tool");
         mockTool.Description.Returns("A test tool");
@@ -69,25 +80,22 @@ public class AgentLoopTests
 
         _mockUi.ReadInput(Arg.Any<string>()).Returns("use tool", "exit");
 
-        // First call returns tool call, second returns text
-        _mockChatClient.GetResponseAsync(
+        _mockChatClient.GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>())
             .Returns(
-                CreateToolCallResponse("test_tool", "call-1"),
-                CreateTextResponse("Done!"));
+                _ => CreateToolCallStreamResponse("test_tool", "call-1"),
+                _ => CreateTextStreamResponse("Done!"));
 
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);
 
-        // Tool should have been executed
         await mockTool.Received(1).ExecuteAsync(
             Arg.Any<IDictionary<string, object?>>(),
             Arg.Any<CancellationToken>());
 
-        // LLM should have been called twice (tool call + follow-up)
-        await _mockChatClient.Received(2).GetResponseAsync(
+        _mockChatClient.Received(2).GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>());
@@ -114,19 +122,21 @@ public class AgentLoopTests
 
         _mockUi.ReadInput(Arg.Any<string>()).Returns("use both", "exit");
 
-        // Return response with 2 tool calls
-        var multiToolContents = new List<AIContent>
-        {
-            new FunctionCallContent("call-1", "tool_a", new Dictionary<string, object?>()),
-            new FunctionCallContent("call-2", "tool_b", new Dictionary<string, object?>())
-        };
-        var multiToolResponse = new ChatResponse(new ChatMessage(ChatRole.Assistant, multiToolContents));
-
-        _mockChatClient.GetResponseAsync(
+        _mockChatClient.GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>())
-            .Returns(multiToolResponse, CreateTextResponse("Both done!"));
+            .Returns(
+                _ => ToAsyncStream(new ChatResponseUpdate
+                {
+                    Role = ChatRole.Assistant,
+                    Contents =
+                    [
+                        new FunctionCallContent("call-1", "tool_a", new Dictionary<string, object?>()),
+                        new FunctionCallContent("call-2", "tool_b", new Dictionary<string, object?>())
+                    ]
+                }),
+                _ => CreateTextStreamResponse("Both done!"));
 
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);
@@ -150,23 +160,20 @@ public class AgentLoopTests
 
         _mockUi.ReadInput(Arg.Any<string>()).Returns("go", "exit");
 
-        // Always return tool call
-        _mockChatClient.GetResponseAsync(
+        _mockChatClient.GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>())
-            .Returns(CreateToolCallResponse("infinite_tool", "call-1"));
+            .Returns(_ => CreateToolCallStreamResponse("infinite_tool", "call-1"));
 
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);
 
-        // LLM should have been called MaxIterations times
-        await _mockChatClient.Received(3).GetResponseAsync(
+        _mockChatClient.Received(3).GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>());
 
-        // User should be notified about max iterations
         _mockUi.Received().WriteLine(Arg.Is<string>(s => s.Contains("Max iterations")));
     }
 
@@ -185,17 +192,16 @@ public class AgentLoopTests
 
         IList<ChatMessage>? secondCallMessages = null;
 
-        _mockChatClient.GetResponseAsync(
+        _mockChatClient.GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>())
             .Returns(
-                CreateToolCallResponse("info_tool", "call-1"),
-                CreateTextResponse("Here's the info"))
+                _ => CreateToolCallStreamResponse("info_tool", "call-1"),
+                _ => CreateTextStreamResponse("Here's the info"))
             .AndDoes(ci =>
             {
                 var messages = ci.Arg<IList<ChatMessage>>();
-                // Capture the second call's messages
                 if (messages.Any(m => m.Role == ChatRole.Tool))
                 {
                     secondCallMessages = messages.ToList();
@@ -205,7 +211,6 @@ public class AgentLoopTests
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);
 
-        // The second LLM call should contain tool results
         Assert.NotNull(secondCallMessages);
         var toolMessage = secondCallMessages!.FirstOrDefault(m => m.Role == ChatRole.Tool);
         Assert.NotNull(toolMessage);
@@ -216,14 +221,12 @@ public class AgentLoopTests
     [Fact]
     public async Task Should_Skip_Empty_Input()
     {
-        // Empty input, then "exit"
         _mockUi.ReadInput(Arg.Any<string>()).Returns("", "   ", "exit");
 
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);
 
-        // LLM should never be called for empty inputs
-        await _mockChatClient.DidNotReceive().GetResponseAsync(
+        _mockChatClient.DidNotReceive().GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>());
@@ -237,8 +240,7 @@ public class AgentLoopTests
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);
 
-        // LLM should never be called
-        await _mockChatClient.DidNotReceive().GetResponseAsync(
+        _mockChatClient.DidNotReceive().GetStreamingResponseAsync(
             Arg.Any<IList<ChatMessage>>(),
             Arg.Any<ChatOptions>(),
             Arg.Any<CancellationToken>());
