@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using StarAgent.AgentLoop;
 using StarAgent.LLM;
 using StarAgent.Tools;
+using StarAgent.Tools.Web;
 
 Console.OutputEncoding = Encoding.UTF8;
 Console.InputEncoding = Encoding.UTF8;
@@ -80,6 +81,9 @@ catch (NotSupportedException ex)
     return 1;
 }
 
+// 启动日志
+var startupLogger = loggerFactory.CreateLogger("StarAgent.Startup");
+
 // 注册工具
 var toolRegistry = new ToolRegistry(loggerFactory.CreateLogger<ToolRegistry>());
 toolRegistry.Register(new ExecutePowerShellTool(string.IsNullOrEmpty(psConfiguredPath) ? null : psConfiguredPath));
@@ -87,12 +91,32 @@ toolRegistry.Register(new ReadFileTool());
 toolRegistry.Register(new WriteFileTool());
 toolRegistry.Register(new ListFilesTool());
 
+// Felo Web 工具（可选，需要 FELO_API_KEY）
+FeloApiClient? feloClient = null;
+var feloOptions = config.GetSection("Felo").Get<FeloOptions>() ?? new FeloOptions();
+if (string.IsNullOrEmpty(feloOptions.ApiKey))
+{
+    feloOptions.ApiKey = Environment.GetEnvironmentVariable("FELO_API_KEY");
+}
+if (!string.IsNullOrEmpty(feloOptions.ApiKey))
+{
+    feloClient = new FeloApiClient(feloOptions);
+    toolRegistry.Register(new WebSearchTool(feloClient));
+    toolRegistry.Register(new XSearchTweetsTool(feloClient));
+    toolRegistry.Register(new XUserInfoTool(feloClient));
+    toolRegistry.Register(new WebFetchTool(feloClient, feloOptions));
+    startupLogger.LogInformation("Felo web tools registered (API Key configured)");
+}
+else
+{
+    startupLogger.LogWarning("Felo API Key not configured, web search tools disabled");
+}
+
 // 创建用户界面和渲染器
 var ui = new ConsoleUserInterface();
 var renderer = new SpectreRenderer();
 
 // 欢迎信息
-var startupLogger = loggerFactory.CreateLogger("StarAgent.Startup");
 startupLogger.LogInformation("API Key 来源: {ApiKeySource}", apiKeySource);
 startupLogger.LogInformation("BaseUrl: {BaseUrl}", string.IsNullOrEmpty(llmOptions.BaseUrl) ? "(默认)" : llmOptions.BaseUrl);
 
@@ -135,6 +159,10 @@ catch (Exception ex)
 {
     Console.Error.WriteLine($"Unexpected error: {ex}");
     return 1;
+}
+finally
+{
+    feloClient?.Dispose();
 }
 
 return 0;

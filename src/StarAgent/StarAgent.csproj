@@ -8,6 +8,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="StarAgent.Tests" />
+    <InternalsVisibleTo Include="StarAgent.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Anthropic" Version="12.8.0" />
 
     <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.*" />

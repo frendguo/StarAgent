@@ -27,4 +27,20 @@ internal static class ParameterConverter
             _ => false
         };
     }
+
+    /// <summary>
+    /// Converts a parameter value to string. Handles JsonElement from direct dictionary construction in tests,
+    /// though AgentLoop.DeserializeToolArgs typically converts string parameters to string type already.
+    /// </summary>
+    public static string? ToString(object? value, string? defaultValue = null)
+    {
+        return value switch
+        {
+            string s => s,
+            JsonElement { ValueKind: JsonValueKind.String } je => je.GetString(),
+            JsonElement je => je.GetRawText(),
+            null => defaultValue,
+            _ => value.ToString() ?? defaultValue
+        };
+    }
 }
