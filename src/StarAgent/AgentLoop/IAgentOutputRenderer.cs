@@ -33,7 +33,7 @@ public interface IAgentOutputRenderer
     void OnToolCallStart(string toolName, string argsJson);
 
     /// <summary>工具调用执行完成。</summary>
-    void OnToolCallComplete(string toolName, bool isError);
+    void OnToolCallComplete(string toolName, bool isError, string resultContent);
 
     /// <summary>LLM 调用出错。</summary>
     void OnError(string message);

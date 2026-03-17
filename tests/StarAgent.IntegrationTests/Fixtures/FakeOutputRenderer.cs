@@ -59,10 +59,10 @@ public class FakeOutputRenderer : IAgentOutputRenderer
         _inner.OnToolCallStart(toolName, argsJson);
     }
 
-    public void OnToolCallComplete(string toolName, bool isError)
+    public void OnToolCallComplete(string toolName, bool isError, string resultContent)
     {
         _events.Add($"ToolCallComplete:{toolName}:isError={isError}");
-        _inner.OnToolCallComplete(toolName, isError);
+        _inner.OnToolCallComplete(toolName, isError, resultContent);
     }
 
     public void OnError(string message)

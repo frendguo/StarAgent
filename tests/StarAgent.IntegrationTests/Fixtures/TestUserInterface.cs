@@ -12,8 +12,8 @@ public class TestUserInterface : IUserInterface
         _inputs = new Queue<string?>(inputs);
     }
 
-    public string? ReadInput(string prompt = "> ")
-        => _inputs.Count > 0 ? _inputs.Dequeue() : null;
+    public Task<string?> ReadInputAsync(string prompt = "> ", CancellationToken ct = default)
+        => Task.FromResult(_inputs.Count > 0 ? _inputs.Dequeue() : (string?)null);
 
     public void WriteLine(string message) => _outputLines.Add(message);
     public void Write(string message) => _outputLines.Add(message);

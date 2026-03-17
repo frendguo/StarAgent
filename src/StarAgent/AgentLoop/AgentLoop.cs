@@ -14,6 +14,8 @@ public class AgentLoop
     private readonly ConversationHistory _history;
     private readonly IUserInterface _ui;
     private readonly IAgentOutputRenderer _renderer;
+    private readonly IStatusBarRenderer? _statusBarRenderer;
+    private readonly IInputDecorationRenderer? _inputDecorationRenderer;
     private readonly IList<LlmToolDefinition> _toolDefinitions;
     private readonly ILogger<AgentLoop> _logger;
 
@@ -26,6 +28,8 @@ public class AgentLoop
         _history = new ConversationHistory(agentOptions.SystemPrompt);
         _ui = ui;
         _renderer = renderer;
+        _statusBarRenderer = renderer as IStatusBarRenderer;
+        _inputDecorationRenderer = renderer as IInputDecorationRenderer;
         _toolDefinitions = toolRegistry.GetAll()
             .Select(t => new LlmToolDefinition
             {
@@ -39,10 +43,24 @@ public class AgentLoop
 
     public async Task RunAsync(CancellationToken ct)
     {
+        try
+        {
+            await RunLoopAsync(ct);
+        }
+        finally
+        {
+            _statusBarRenderer?.CleanupStatusBar();
+        }
+    }
+
+    private async Task RunLoopAsync(CancellationToken ct)
+    {
         while (!ct.IsCancellationRequested)
         {
             // 1. 读取用户输入
-            var userInput = _ui.ReadInput();
+            _inputDecorationRenderer?.OnInputStart();
+            var userInput = await _ui.ReadInputAsync("> ", ct);
+            _inputDecorationRenderer?.OnInputEnd();
             if (userInput is null or "exit" or "quit") break;
             if (string.IsNullOrWhiteSpace(userInput)) continue;
 
@@ -162,10 +180,10 @@ public class AgentLoop
                     var result = await _toolRegistry.ExecuteAsync(toolCall.Name, args, ct);
                     _logger.LogInformation("Tool {ToolName} completed, isError={IsError}, result={Result}",
                         toolCall.Name, result.IsError,
-                        result.Content.Length > 200 ? result.Content[..200] + "..." : result.Content);
+                        result.Content.Truncate(200));
 
                     toolResults.Add(new ToolResultBlock(toolCall.Id, result.Content, result.IsError));
-                    _renderer.OnToolCallComplete(toolCall.Name, result.IsError);
+                    _renderer.OnToolCallComplete(toolCall.Name, result.IsError, result.Content);
                 }
 
                 // 6. 将工具结果添加到历史

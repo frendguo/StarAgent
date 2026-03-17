@@ -43,9 +43,9 @@ public class PlainTextRenderer : IAgentOutputRenderer
         _ui.WriteLine($"[{toolName}]({display})");
     }
 
-    public void OnToolCallComplete(string toolName, bool isError)
+    public void OnToolCallComplete(string toolName, bool isError, string resultContent)
     {
-        _ui.WriteLine($"[{toolName}] Done.");
+        _ui.WriteLine($"[{toolName}] Done. {resultContent.Truncate(200)}");
     }
 
     public void OnError(string message) => _ui.WriteLine($"[Error] {message}");

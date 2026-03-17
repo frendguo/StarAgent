@@ -2,17 +2,17 @@ namespace StarAgent.AgentLoop;
 
 public interface IUserInterface
 {
-    string? ReadInput(string prompt = "> ");
+    Task<string?> ReadInputAsync(string prompt = "> ", CancellationToken ct = default);
     void WriteLine(string message);
     void Write(string message);
 }
 
 public class ConsoleUserInterface : IUserInterface
 {
-    public string? ReadInput(string prompt = "> ")
+    public Task<string?> ReadInputAsync(string prompt = "> ", CancellationToken ct = default)
     {
         Console.Write(prompt);
-        return Console.ReadLine();
+        return Task.FromResult(Console.ReadLine());
     }
 
     public void WriteLine(string message) => Console.WriteLine(message);

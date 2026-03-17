@@ -76,7 +76,7 @@ public class AgentLoopTests
     [Fact]
     public async Task Should_Stop_On_TextOnly_Response()
     {
-        _mockUi.ReadInput(Arg.Any<string>()).Returns("hello", "exit");
+        _mockUi.ReadInputAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("hello", "exit");
         _mockLlmClient.StreamAsync(
             Arg.Any<IList<LlmMessage>>(),
             Arg.Any<LlmRequestOptions>(),
@@ -103,7 +103,7 @@ public class AgentLoopTests
             .Returns(new ToolResult("tool output"));
         _toolRegistry.Register(mockTool);
 
-        _mockUi.ReadInput(Arg.Any<string>()).Returns("use tool", "exit");
+        _mockUi.ReadInputAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("use tool", "exit");
 
         _mockLlmClient.StreamAsync(
             Arg.Any<IList<LlmMessage>>(),
@@ -145,7 +145,7 @@ public class AgentLoopTests
             .Returns(new ToolResult("result B"));
         _toolRegistry.Register(mockTool2);
 
-        _mockUi.ReadInput(Arg.Any<string>()).Returns("use both", "exit");
+        _mockUi.ReadInputAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("use both", "exit");
 
         _mockLlmClient.StreamAsync(
             Arg.Any<IList<LlmMessage>>(),
@@ -175,7 +175,7 @@ public class AgentLoopTests
 
         _agentOptions.MaxIterations = 3;
 
-        _mockUi.ReadInput(Arg.Any<string>()).Returns("go", "exit");
+        _mockUi.ReadInputAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("go", "exit");
 
         _mockLlmClient.StreamAsync(
             Arg.Any<IList<LlmMessage>>(),
@@ -205,7 +205,7 @@ public class AgentLoopTests
             .Returns(new ToolResult("tool result data"));
         _toolRegistry.Register(mockTool);
 
-        _mockUi.ReadInput(Arg.Any<string>()).Returns("get info", "exit");
+        _mockUi.ReadInputAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("get info", "exit");
 
         IList<LlmMessage>? secondCallMessages = null;
 
@@ -239,7 +239,7 @@ public class AgentLoopTests
     [Fact]
     public async Task Should_Skip_Empty_Input()
     {
-        _mockUi.ReadInput(Arg.Any<string>()).Returns("", "   ", "exit");
+        _mockUi.ReadInputAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("", "   ", "exit");
 
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);
@@ -253,7 +253,7 @@ public class AgentLoopTests
     [Fact]
     public async Task Should_Exit_On_Exit_Command()
     {
-        _mockUi.ReadInput(Arg.Any<string>()).Returns("exit");
+        _mockUi.ReadInputAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("exit");
 
         var agent = CreateAgent();
         await agent.RunAsync(CancellationToken.None);

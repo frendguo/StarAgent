@@ -1,7 +1,7 @@
 # Terminal UI 研究报告
 
 > 研究日期: 2026-03-16
-> 修订日期: 2026-03-16（根据评审团反馈修订）
+> 修订日期: 2026-03-17（新增布局根因分析、Terminal.Gui 深度评估、团队研讨结论、集成方案、扩展性对比）
 > 目标: 调研主流 AI CLI 工具的终端 UI 实现，为 StarAgent TUI 优化提供方案参考
 
 ---
@@ -451,7 +451,48 @@ await foreach (var evt in llmStream) {
 - CJK 字符（中文、日文等）是双宽字符（占 2 列），历史上某些版本宽度计算有 bug（issue #1353），导致 Panel 边框错位
 - StarAgent 的中文 AI 对话场景需要关注此问题，建议在实施时验证当前版本（0.49.x+）的 CJK 表现
 
-### 4.3 Windows 终端兼容性矩阵
+### 4.3 Spectre.Console 布局能力根因分析
+
+> 研究日期: 2026-03-17
+> 背景: 在实现 Claude Code 风格的固定输入框和状态栏时，发现 Spectre.Console 存在根本性限制
+
+**核心问题: stdout 是一维顺序流，不是二维画布**
+
+Spectre.Console 的本质是"往 stdout 追加美化文本"的线性模型：
+
+```
+输出文本 → 自动向上滚动 → 已输出内容不可控
+```
+
+这导致三个具体冲突：
+
+**1. 状态栏 vs Spectre.Console 输出冲突**
+
+stdout 没有"固定区域"的概念。当前实现（`StatusBar.cs`）使用原始 ANSI 转义码 `DECSTBM`（Scrolling Region）手工劈出滚动区域：
+
+```csharp
+// 设置滚动区域为第 1 行到倒数第 2 行，最后一行留给状态栏
+Console.Write($"\x1b[1;{height - 1}r");
+```
+
+但 Spectre.Console **完全不知道存在滚动区域约束**——它的 `Panel`、`Table`、`Rule` 输出时基于完整终端宽度计算换行和边框，两者会互相干扰，导致：
+- 状态栏被输出内容覆盖
+- Panel 边框在滚动区域边界处错位
+- 终端 resize 时状态栏和滚动区域不同步
+
+**2. 输入框的局限性**
+
+`Console.ReadLine()` 是最原始的阻塞读取——无光标移动、无历史回溯、无 Tab 补全。Spectre.Console 的 `TextPrompt` 虽然更好，但它也是阻塞式、自己管渲染的，和状态栏的 ANSI 控制会冲突。
+
+**3. Spinner vs 流式输出 vs Status/Live**
+
+已在 4.2 中说明——不能用 Spectre 的 `AnsiConsole.Status()` / `Live()`，因为它们会接管整个控制台输出，与流式文本、状态栏同时存在时产生冲突。因此当前自行实现了 `ConsoleSpinner`。
+
+**结论**: Spectre.Console 是"顺序写 stdout 的美化工具"，不是"终端区域布局引擎"。需要独立管理多个屏幕区域（状态栏、输出区、输入框）时，超出了其设计范畴。
+
+---
+
+### 4.4 Windows 终端兼容性矩阵
 
 StarAgent 定位为 Windows 原生工具，必须考虑不同终端环境：
 
@@ -467,13 +508,266 @@ StarAgent 定位为 Windows 原生工具，必须考虑不同终端环境：
 
 Spectre.Console 内置了终端能力自动检测和降级机制，管道重定向场景会自动去除 ANSI 转义码。但需确认终端字体支持 Braille 和 CJK 字符（推荐 Cascadia Code、Noto Sans Mono CJK）。
 
-### 4.4 备选方案
+### 4.5 备选方案
 
 | 库 | 适用场景 | 缺点 |
 |----|---------|------|
-| Terminal.Gui | 全 TUI 框架（ncurses 风格） | 过重，不适合流式对话 |
+| Terminal.Gui | 全 TUI 框架（ncurses 风格） | 过重，事件模型与 AgentLoop 冲突 |
 | Crayon | 仅颜色 | 功能太少 |
 | ShellProgressBar | 仅进度条 | 功能单一 |
+
+### 4.6 Terminal.Gui 深度评估
+
+> 研究日期: 2026-03-17
+> 目标: 评估 Terminal.Gui 能否解决 4.3 中 Spectre.Console 的布局根因问题
+
+**框架概览**
+
+Terminal.Gui 是 .NET 跨平台终端 UI 框架（Windows/Mac/Linux），将终端当作**二维画布**提供完整的窗口系统、控件库、布局引擎和事件循环。类似于把 WinForms 的概念搬到终端。
+
+- NuGet 包: `Terminal.Gui`
+- GitHub: gui-cs/Terminal.Gui (~9k stars)
+- 文档: https://gui-cs.github.io/Terminal.Gui/
+- 当前版本: v2（2025 年重大重构）
+- Context7 评分: 84.1/100，Source Reputation: High，代码片段: 1185
+
+**v2 核心特性**:
+
+| 特性 | 说明 |
+|------|------|
+| 实例化应用模型 | `IApplication` 实例，不再是全局静态单例 |
+| 完整控件体系 | Window, Dialog, Menu, Button, TextField, ListView, TreeView, TableView, TabView 等 |
+| 布局系统 | 绝对定位 + `Pos`/`Dim` 相对布局（类似 CSS） |
+| 三层装饰 | Margin → Border → Padding |
+| 24-bit TrueColor | 默认支持完整色彩 |
+| 键盘/鼠标 | 现代 API，`Key.C.WithCtrl`，Command 绑定 |
+| 内置滚动 | 每个 View 原生支持滚动 |
+| 焦点导航 | 解耦的 Tab 和焦点切换 |
+| 配置系统 | 持久化主题和设置 |
+| IDisposable | 完整资源管理，自动清理 |
+| 日志与指标 | 内置调试和性能追踪 |
+
+**能否解决 4.3 中的布局问题？**
+
+| 问题 | Terminal.Gui 是否解决 | 说明 |
+|------|----------------------|------|
+| 固定状态栏 | **是** | 原生 `StatusBar` 控件，固定在底部，不受内容滚动影响 |
+| 带编辑能力的输入框 | **是** | `TextField` 支持光标移动、选中、复制粘贴；`Autocomplete` 原生补全 |
+| 可滚动对话区 | **是** | `ListView` / `ScrollView` 可回滚历史，不依赖终端滚动缓冲 |
+| 多区域互不干扰 | **是** | 布局引擎管理区域划分，不需要手写 ANSI |
+| 对话框/模态窗口 | **是** | `Dialog` / `FileDialog` 等原生支持 |
+| 跨终端兼容 | **是** | 内部处理终端差异，不需要 `WT_SESSION` 检测 |
+
+**理论上可实现的 Claude Code 风格布局**:
+
+```
+┌─────────────────────────────────────────────────┐
+│                                                 │
+│  ScrollView / ListView（对话历史 - 可滚动）     │
+│  ├─ User: ...                                   │
+│  ├─ Assistant: ... (流式更新 Label/TextView)     │
+│  └─ Tool: [read_file] → 结果面板               │
+│                                                 │
+├─────────────────────────────────────────────────┤
+│  TextField（输入区域 - 支持编辑/补全/历史）     │
+├─────────────────────────────────────────────────┤
+│  StatusBar: 模型 │ tokens │ 版本                │
+└─────────────────────────────────────────────────┘
+```
+
+**引入的新问题**
+
+| 问题 | 严重性 | 说明 |
+|------|--------|------|
+| **事件循环冲突** | **高** | Terminal.Gui 使用 `Application.Run()` 完全接管终端，当前 `AgentLoop.RunAsync()` 的线性 `while` 循环模型需要改为事件驱动模型 |
+| **流式输出适配** | **高** | `OnTextDelta` 逐字显示需改为"更新 View 内容 → 触发重绘"，高频更新（80ms 缓冲）可能导致全窗口重绘闪烁 |
+| **Spectre.Console 不兼容** | **高** | Terminal.Gui 接管终端后，`Panel`/`Table`/`Markup` 等 Spectre 组件全部不能使用 |
+| **架构重写** | **高** | `IAgentOutputRenderer` 策略模式假设"发射后不管"的单向输出，Terminal.Gui 需要"状态驱动"的 UI 状态树 + 框架负责重绘 |
+| **输入模型重写** | **中** | `Console.ReadLine()` 不能用，输入必须通过 Terminal.Gui 的 `TextField` 控件获取，`IUserInterface` 需要重写 |
+| **调试困难** | **中** | 接管终端后 `Console.WriteLine` 调试信息会破坏 UI，必须依赖文件日志 |
+| **迁移成本** | **高** | 几乎是 UI 层完全重写，影响 `AgentLoop`、`IUserInterface`、`IAgentOutputRenderer`、`Program.cs` 等核心文件 |
+
+**与当前方案对比**
+
+| 维度 | Spectre.Console + ANSI（当前） | Terminal.Gui |
+|------|------|------|
+| 流式文本输出 | **天然适合**（直写 stdout） | 需要适配（更新 View + 重绘），可能闪烁 |
+| 输入体验 | 基础（Console.ReadLine） | **丰富**（编辑/补全/历史） |
+| 布局能力 | 弱（手写 ANSI，易冲突） | **强**（窗口/分屏/控件） |
+| 迁移成本 | — | **非常高**（架构重写） |
+| 交互复杂度 | 适合线性对话流 | 适合多面板复杂 UI |
+| 与 AgentLoop 契合度 | **高**（同步线性模型） | 低（事件驱动模型冲突） |
+| Spectre 组件复用 | **全部可用** | 全部不可用 |
+| 终端兼容性处理 | 手动（WT_SESSION 检测） | **自动**（框架内部处理） |
+
+**结论与建议**
+
+Terminal.Gui **能解决布局问题**，但代价是 UI 层几乎完全重写，且流式输出场景需要额外适配。
+
+- **如果目标是 Claude Code 风格的线性对话体验**: 当前 Spectre.Console 方案更合适，可通过"放弃 Spectre 高级组件，统一用 ANSI 自管理屏幕区域"的中间路线改进（参考 4.8）
+- **如果目标是类 IDE 的多面板终端应用**（左侧文件树、中间对话、右侧工具输出）: Terminal.Gui 有意义，但需要接受大规模重构
+
+### 4.7 团队研讨结论：Terminal.Gui 选型决策
+
+> 研讨日期: 2026-03-17
+> 参与角色: 能力调研员、集成架构师、竞品分析师、扩展性评估师
+> 决策目标: StarAgent 是否应从头采用 Terminal.Gui 构建 TUI
+
+#### 4.7.1 各角度核心发现
+
+| 研究角度 | 立场 | 核心论据 |
+|----------|------|---------|
+| **竞品 TUI 架构分析** | 反对 | 无 AI Agent 使用全功能 TUI 框架的先例；Claude Code/Codex CLI/Aider 全是轻量增量渲染 |
+| **Terminal.Gui v2 能力调研** | 中性偏反对 | 框架能力完善（控件/布局/快捷键全部支持），但 v2 Beta + 闪烁问题 + SyncContext 陷阱 |
+| **流式集成方案研究** | 中性偏支持 | 方案 A（后台线程 + Invoke）技术可行，AgentLoop 核心循环结构可保留，改动量可控 |
+| **功能扩展性评估** | 支持 | 11 项高级功能：Terminal.Gui 6 项原生/5 项可自定义/0 项不可能；Spectre 0 项原生/5 项可自定义/6 项不可能 |
+
+#### 4.7.2 核心矛盾：行业实践 vs 功能天花板
+
+**行业实践**（竞品分析）：主流 AI Agent 都选择轻量渲染。哲学是"与终端协作而非替代"——保留 scrollback buffer、保留终端原生能力。
+
+**功能天花板**（扩展性评估）：如果目标是多面板、Tab 多会话、鼠标交互、可拖拽布局、文件浏览器，Spectre+ANSI 做不到（6/11 项"难以实现"）。
+
+这不是哪边错了，而是**目标不同**：
+- "Claude Code 风格线性对话" → 轻量方案正确
+- "强大的 TUI Terminal Agent" → 需要真正的 TUI 框架
+
+#### 4.7.3 推荐集成方案
+
+如果采用 Terminal.Gui，推荐**方案 A：AgentLoop 后台线程 + Application.Invoke()**
+
+```
+主线程: Application.Init() → Application.Run<MainView>()
+后台线程: Task.Run(() => agentLoop.RunAsync(ct))
+  ├── input = await channel.ReadAsync()       // Channel<string> 替代 Console.ReadLine
+  ├── await foreach (ev in llm.StreamAsync())
+  │     renderer.OnTextDelta(ev.Text)
+  │       └→ App.Invoke(() => view.Append())  // 跨线程 UI 更新
+  └── 工具执行（自然在后台，不阻塞 UI）
+```
+
+**优势**：AgentLoop while 循环结构不变 | 线程边界清晰 | 工具执行不阻塞 UI | 现有测试兼容 | 规避 SyncContext 陷阱
+**唯一接口变更**：`IUserInterface.ReadInput()` → `Task<string?> ReadInputAsync()`
+**关键注意**：TextDelta 需 50-100ms flush buffer 批量 Invoke，避免闪烁
+
+#### 4.7.4 功能扩展性对比
+
+| # | 功能 | Terminal.Gui | Spectre+ANSI |
+|---|------|-------------|-------------|
+| 1 | 多面板可拖拽布局 | **原生** | 不可能 |
+| 2 | Tab 多会话 | **原生** | 不可能 |
+| 3 | 内嵌代码编辑器 | 自定义(中高) | 不可能 |
+| 4 | Diff 视图 | 自定义(中) | 自定义(中) |
+| 5 | Markdown 渲染 | 自定义(中高) | 自定义(中) |
+| 6 | 文件浏览器 | **原生** | 不可能 |
+| 7 | 搜索功能 | **原生** | 自定义(中) |
+| 8 | 通知/Toast | 自定义(中) | 自定义(中高) |
+| 9 | 鼠标支持 | **原生** | 不可能 |
+| 10 | 主题系统 | **原生** | 自定义(中) |
+| 11 | 插件/扩展架构 | 自定义(中高) | 自定义(高) |
+
+#### 4.7.5 已知风险与缓解
+
+| 风险 | 严重性 | 缓解措施 |
+|------|--------|---------|
+| v2 Beta 不稳定 | 中 | v2 目标 2026-03-31 正式发布；82% milestone 完成；先用 beta 开发 |
+| 闪烁问题 | 中 | 自定义 View + 批量更新（不用 TextView 高频刷新） |
+| SyncContext 陷阱 | 中 | 方案 A 在后台线程运行 AgentLoop，用默认 ThreadPool context，完全规避 |
+| 无 AI Agent 先例 | 低 | 差异化优势而非风险；Phase 0 原型验证降低技术风险 |
+| 迁移成本高 | 高 | 分阶段实施，Phase 0 原型验证作为 Go/No-Go 决策点 |
+
+#### 4.7.6 最终决策
+
+**推荐采用 Terminal.Gui，分阶段实施。**
+
+```
+Phase 0: 原型验证（1 周）← Go/No-Go 决策点
+  ├── 最小化 Terminal.Gui 集成：MainView = TextField + TextView + StatusBar
+  ├── 验证方案 A：AgentLoop 后台线程 + Channel 输入 + Invoke 输出
+  ├── 验证流式 TextDelta 不闪烁（80ms flush buffer）
+  └── 通过 → 继续；不通过 → 退回 4.8 ANSI 方案
+
+Phase 1: 核心迁移（2 周）
+  ├── TerminalGuiRenderer : IAgentOutputRenderer
+  ├── ChannelUserInterface : IUserInterface（async ReadInput）
+  ├── 三段式布局：ScrollView + TextField + StatusBar
+  ├── Spinner 动画（App.AddTimeout）
+  └── 工具调用面板（FrameView）
+
+Phase 2: 交互增强（2 周）
+  ├── 输入历史 + 思考块折叠/展开
+  ├── 工具结果折叠/展开（鼠标+快捷键）
+  ├── Token 统计状态栏 + 主题系统
+  └── 现有测试适配
+
+Phase 3: 高级功能（持续迭代）
+  ├── Tab 多会话 + 多面板布局
+  ├── Diff 视图 + Markdown 渲染
+  └── 文件浏览器 + 搜索功能
+```
+
+#### 4.7.7 架构蓝图
+
+```
+┌─────────────────────────────────────────────────────┐
+│                    Program.cs                        │
+│  Application.Init() → Application.Run<MainView>()   │
+└──────────────────────┬──────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────┐
+│                   MainView (Window)                  │
+│  ┌─────────────────────────────────────────────┐    │
+│  │  _outputView (ScrollView/自定义 View)        │    │
+│  │  ← TerminalGuiRenderer 通过 Invoke 更新     │    │
+│  ├─────────────────────────────────────────────┤    │
+│  │  _inputField (TextField)                     │    │
+│  │  Enter → Channel<string>.Write()             │    │
+│  ├─────────────────────────────────────────────┤    │
+│  │  _statusBar (StatusBar)                      │    │
+│  └─────────────────────────────────────────────┘    │
+└──────────────────────┬──────────────────────────────┘
+                       │ Channel<string>
+┌──────────────────────▼──────────────────────────────┐
+│          后台线程: Task.Run(AgentLoop.RunAsync)      │
+│  ┌───────────────────────────────────────────────┐  │
+│  │  while (await channel.ReadAsync())            │  │
+│  │    await foreach (ev in llm.StreamAsync())    │  │
+│  │      renderer.OnTextDelta(ev.Text)            │  │
+│  │        └→ App.Invoke(() => view.Append(...))  │  │
+│  │    await toolRegistry.ExecuteAsync(...)       │  │
+│  └───────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────┘
+```
+
+#### 4.7.8 参考来源
+
+- Terminal.Gui v2 官方文档: https://gui-cs.github.io/Terminal.Gui/
+- Terminal.Gui GitHub: https://github.com/gui-cs/Terminal.Gui (10,847 stars)
+- v2 Beta 博客: https://blog.kindel.com/2026/03/05/terminal-gui-still-absurd-now-beta/
+- v2 What's New: https://gui-cs.github.io/Terminal.Gui/docs/newinv2
+- 多任务文档: https://gui-cs.github.io/Terminal.Gui/docs/multitasking.html
+- 闪烁 issue #3408: https://github.com/gui-cs/Terminal.Gui/issues/3408
+- SyncContext issue #1084: https://github.com/gui-cs/Terminal.Gui/issues/1084
+- V2 Release Milestone: https://github.com/gui-cs/Terminal.Gui/milestone/7
+
+### 4.8 备选方案：ANSI 自管理区域方案（Phase 0 未通过时的回退方案）
+
+> 研究日期: 2026-03-17
+
+Claude Code 本身不使用任何 TUI 框架——它基于 [Ink](https://github.com/vadimdemedes/ink)（React for CLI）自己管理所有渲染区域。在 .NET 生态里，等价思路是：
+
+**核心思想**: 放弃 Spectre.Console 的高级组件（Panel/Table/Live），统一用 ANSI 转义码自己管理屏幕区域划分。
+
+**具体方案**:
+
+1. **区域划分**: 自己维护屏幕的三个区域（滚动输出区、输入区、状态栏），全部通过 ANSI Scrolling Region 控制
+2. **输入增强**: 用自定义 `ReadLine` 替代 `Console.ReadLine()`（如 [ReadLine](https://github.com/tonerdo/readline) 库，或自行实现按键处理），支持光标移动、历史、补全
+3. **文本美化**: 保留 Spectre.Console 的 `Markup`/`Text`/`Style` 用于颜色和格式化（这些不涉及布局），但**不用** `Panel`/`Table`/`Rule` 等会自行计算宽度的组件
+4. **状态栏统一**: 让渲染器完全控制 ANSI 滚动区域的设置和恢复，避免与 Spectre 冲突
+
+**优势**: 既解决了区域布局问题，又不需要引入 Terminal.Gui 的事件循环接管。迁移成本远低于 Terminal.Gui，且与当前 AgentLoop 线性模型完全兼容。
+
+**劣势**: 需要自行处理终端兼容性、区域计算、resize 事件等底层细节，实现复杂度高于直接使用 Terminal.Gui 的控件。
 
 ---
 
@@ -727,6 +1021,8 @@ Phase 4: 高级特性（按需）
 ### UI 库
 - [Spectre.Console](https://spectreconsole.net/) — .NET 终端 UI 库 (~11.2k stars)
 - [Spectre.Console.Testing](https://www.nuget.org/packages/Spectre.Console.Testing) — 测试支持包
+- [Terminal.Gui](https://gui-cs.github.io/Terminal.Gui/) — .NET 全功能 TUI 框架 (~9k stars, Context7 评分 84.1)
+- [ReadLine](https://github.com/tonerdo/readline) — .NET 自定义 ReadLine 库（光标移动/历史/补全）
 - [Ink](https://github.com/vadimdemedes/ink) — React for CLI (JS)
 - [Rich](https://rich.readthedocs.io/) — Python 终端 UI (Python)
 - [Bubble Tea](https://github.com/charmbracelet/bubbletea) — TUI 框架 (Go)
