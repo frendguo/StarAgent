@@ -86,6 +86,17 @@ dotnet test --filter "FullyQualifiedName~TestClassName.TestMethodName"
 2. 用 `JsonDocument.Parse()` 定义参数的 JSON Schema
 3. 在 `Program.cs` 中 `toolRegistry.Register(new YourTool())`
 
+## Git 约定
+
+- 提交信息使用 Conventional Commit 格式 + 中文描述：`feat: 添加用户认证功能`、`fix: 修复空指针异常`、`refactor: 重构工具注册逻辑`
+- 常用前缀：`feat` / `fix` / `refactor` / `docs` / `test` / `chore`
+
+## 代码格式化
+
+- 使用 `dotnet format` 格式化代码，规则定义在 `.editorconfig`
+- 格式化单个文件：`dotnet format --include <file-path>`
+- 格式化整个项目：`dotnet format`
+
 ## 注意事项
 
 - `appsettings.json` 中包含 API Key 和自定义 BaseUrl，修改时注意不要覆盖用户配置
