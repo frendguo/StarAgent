@@ -76,4 +76,16 @@ public class FakeOutputRenderer : IAgentOutputRenderer
         _events.Add($"Warning:{message}");
         _inner.OnWarning(message);
     }
+
+    public void OnSkillActivated(string skillName, SkillTrigger trigger)
+    {
+        _events.Add($"SkillActivated:{skillName}:{trigger}");
+        ((IAgentOutputRenderer)_inner).OnSkillActivated(skillName, trigger);
+    }
+
+    public void OnShellPreprocess(string command)
+    {
+        _events.Add($"ShellPreprocess:{command}");
+        ((IAgentOutputRenderer)_inner).OnShellPreprocess(command);
+    }
 }

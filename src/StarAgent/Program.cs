@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using StarAgent.AgentLoop;
 using StarAgent.LLM;
+using StarAgent.Skills;
 using StarAgent.Tools;
 using StarAgent.Tools.Web;
 
@@ -17,9 +18,15 @@ var config = new ConfigurationBuilder()
     .AddEnvironmentVariables()
     .Build();
 
+// 工作目录 = 启动 exe 时的当前目录
+var workingDirectory = Environment.CurrentDirectory;
+
 // 绑定配置
 var llmOptions = config.GetSection("LLM").Get<LlmOptions>() ?? new LlmOptions();
 var agentOptions = config.GetSection("Agent").Get<AgentOptions>() ?? new AgentOptions();
+
+// 将工作目录注入 System Prompt
+agentOptions.SystemPrompt += $"\n\nWorking directory: {workingDirectory}";
 
 // API Key 优先级: appsettings.json > 环境变量 ANTHROPIC_API_KEY
 string apiKeySource;
@@ -116,6 +123,41 @@ else
 var ui = new ConsoleUserInterface();
 var renderer = new SpectreRenderer();
 
+// === Skill 系统初始化 ===
+var skillsOptions = config.GetSection("Skills").Get<SkillsOptions>() ?? new SkillsOptions();
+ISkillRegistry? skillRegistry = null;
+ISkillRenderer? skillRenderer = null;
+
+if (skillsOptions.Enabled)
+{
+    var shellExecutor = new PowerShellExecutor(
+        psPath, workingDirectory,
+        loggerFactory.CreateLogger<PowerShellExecutor>());
+    var skillParser = new SkillParser();
+    skillRenderer = new SkillRenderer(
+        shellExecutor, skillsOptions, renderer,
+        loggerFactory.CreateLogger<SkillRenderer>());
+    skillRegistry = new SkillRegistry(
+        skillParser,
+        loggerFactory.CreateLogger<SkillRegistry>());
+
+    // 扫描（顺序无关，优先级由 SkillSource 数值决定）
+    skillRegistry.ScanDirectory(
+        Path.Combine(workingDirectory, skillsOptions.ProjectSkillsPath),
+        SkillSource.Project);
+    skillRegistry.ScanDirectory(
+        Path.Combine(appDataPath, "StarAgent", "skills"),
+        SkillSource.User);
+
+    // 注册 activate_skill 工具
+    toolRegistry.Register(new ActivateSkillTool(
+        skillRegistry, skillRenderer, renderer,
+        loggerFactory.CreateLogger<ActivateSkillTool>()));
+
+    startupLogger.LogInformation("Skill system enabled, {Count} skills loaded",
+        skillRegistry.GetAll().Count);
+}
+
 // 欢迎信息
 startupLogger.LogInformation("API Key 来源: {ApiKeySource}", apiKeySource);
 startupLogger.LogInformation("BaseUrl: {BaseUrl}", string.IsNullOrEmpty(llmOptions.BaseUrl) ? "(默认)" : llmOptions.BaseUrl);
@@ -126,11 +168,13 @@ renderer.RenderStartupInfo(
     apiKeySource,
     psPath,
     psVersion,
+    workingDirectory,
     toolRegistry.GetAll().Select(t => t.Name));
 
 // 创建 Agent Loop
 var agent = new StarAgent.AgentLoop.AgentLoop(llmClient, toolRegistry, agentOptions, llmOptions, ui, renderer,
-    loggerFactory.CreateLogger<StarAgent.AgentLoop.AgentLoop>());
+    loggerFactory.CreateLogger<StarAgent.AgentLoop.AgentLoop>(),
+    skillRegistry, skillRenderer, skillsOptions);
 
 // Ctrl+C 优雅退出
 using var cts = new CancellationTokenSource();

@@ -126,7 +126,7 @@ public class SpectreRenderer : IAgentOutputRenderer
     /// <summary>
     /// 渲染启动信息面板。
     /// </summary>
-    public void RenderStartupInfo(string provider, string model, string apiKeySource, string psPath, string psVersion, IEnumerable<string> toolNames)
+    public void RenderStartupInfo(string provider, string model, string apiKeySource, string psPath, string psVersion, string workingDirectory, IEnumerable<string> toolNames)
     {
         var table = new Table()
             .Border(TableBorder.Rounded)
@@ -138,6 +138,7 @@ public class SpectreRenderer : IAgentOutputRenderer
         table.AddRow("[dim]Model[/]", $"[cyan]{Markup.Escape(model)}[/]");
         table.AddRow("[dim]API Key[/]", Markup.Escape(apiKeySource));
         table.AddRow("[dim]PowerShell[/]", $"{Markup.Escape(psPath)} [dim](v{Markup.Escape(psVersion)})[/]");
+        table.AddRow("[dim]Working Dir[/]", $"[green]{Markup.Escape(workingDirectory)}[/]");
         table.AddRow("[dim]Tools[/]", string.Join(", ", toolNames.Select(n => $"[mediumpurple3_1]{Markup.Escape(n)}[/]")));
 
         var panel = new Panel(table)
@@ -148,5 +149,16 @@ public class SpectreRenderer : IAgentOutputRenderer
         _console.Write(panel);
         _console.MarkupLine("[dim]Type 'exit' or 'quit' to exit, or press Ctrl+C.[/]");
         _console.WriteLine();
+    }
+
+    public void OnSkillActivated(string skillName, SkillTrigger trigger)
+    {
+        var triggerText = trigger == SkillTrigger.User ? "user" : "agent";
+        _console.MarkupLine($"[bold cyan]⚡ Skill[/] [bold]{Markup.Escape(skillName)}[/] [dim]activated by {triggerText}[/]");
+    }
+
+    public void OnShellPreprocess(string command)
+    {
+        _console.MarkupLine($"[dim]  ▸ shell:[/] [italic]{Markup.Escape(command)}[/]");
     }
 }

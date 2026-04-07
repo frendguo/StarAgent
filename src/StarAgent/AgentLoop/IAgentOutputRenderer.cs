@@ -1,5 +1,7 @@
 namespace StarAgent.AgentLoop;
 
+public enum SkillTrigger { User, Agent }
+
 /// <summary>
 /// Agent Loop 的输出渲染策略接口。
 /// AgentLoop 仅依赖此接口，不关心具体渲染实现（纯文本 / Rich UI）。
@@ -45,6 +47,12 @@ public interface IAgentOutputRenderer
     /// LLM 响应完成后报告 token 使用情况（用于状态栏等）。
     /// </summary>
     void OnTokenUsage(int inputTokens, int outputTokens) { }
+
+    /// <summary>Skill 被激活时调用。</summary>
+    void OnSkillActivated(string skillName, SkillTrigger trigger) { }
+
+    /// <summary>Shell 预处理执行命令时调用（用于审计展示）。</summary>
+    void OnShellPreprocess(string command) { }
 }
 
 /// <summary>空的 IAsyncDisposable 实现，用于不需要 Spinner 的场景。</summary>

@@ -27,11 +27,17 @@ public class ExecutePowerShellTool : ITool
         }
         """).RootElement.Clone();
 
+    private readonly IShellExecutor? _shellExecutor;
     private readonly string? _configuredPath;
 
     public ExecutePowerShellTool(string? configuredPath = null)
     {
         _configuredPath = configuredPath;
+    }
+
+    public ExecutePowerShellTool(IShellExecutor shellExecutor)
+    {
+        _shellExecutor = shellExecutor;
     }
 
     public string Name => "execute_powershell";
@@ -45,11 +51,41 @@ public class ExecutePowerShellTool : ITool
             return new ToolResult("Parameter 'command' is required.", IsError: true);
         }
 
+        var timeout = parameters.TryGetValue("timeout", out var toObj) ? ParameterConverter.ToInt(toObj, 120000) : 120000;
+
+        // 使用注入的 IShellExecutor
+        if (_shellExecutor is not null)
+        {
+            var shellResult = await _shellExecutor.ExecuteAsync(command, TimeSpan.FromMilliseconds(timeout), ct);
+
+            if (shellResult.TimedOut)
+            {
+                return new ToolResult($"Command timed out after {timeout}ms and was terminated.", IsError: true);
+            }
+
+            var sb = new StringBuilder();
+            if (!string.IsNullOrEmpty(shellResult.Output))
+            {
+                sb.AppendLine(shellResult.Output);
+            }
+            if (!string.IsNullOrEmpty(shellResult.Error))
+            {
+                sb.AppendLine($"[STDERR]\n{shellResult.Error}");
+            }
+            sb.AppendLine($"\n[Exit Code: {shellResult.ExitCode}]");
+
+            return new ToolResult(sb.ToString(), IsError: shellResult.ExitCode != 0);
+        }
+
+        // 兼容旧路径：直接执行
+        return await ExecuteLegacy(command, parameters, timeout, ct);
+    }
+
+    private async Task<ToolResult> ExecuteLegacy(string command, IDictionary<string, object?> parameters, int timeout, CancellationToken ct)
+    {
         var workingDirectory = parameters.TryGetValue("workingDirectory", out var wdObj) && wdObj is string wd && !string.IsNullOrWhiteSpace(wd)
             ? wd
             : Environment.CurrentDirectory;
-
-        var timeout = parameters.TryGetValue("timeout", out var toObj) ? ParameterConverter.ToInt(toObj, 120000) : 120000;
 
         string psPath;
         try
@@ -84,7 +120,6 @@ public class ExecutePowerShellTool : ITool
                 return new ToolResult("Failed to start PowerShell process.", IsError: true);
             }
 
-            // 异步读取 stdout 和 stderr（避免死锁）
             var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
             var stderrTask = process.StandardError.ReadToEndAsync(ct);
 
@@ -97,7 +132,6 @@ public class ExecutePowerShellTool : ITool
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                // Timeout — kill entire process tree
                 try { process.Kill(entireProcessTree: true); } catch { /* best effort */ }
                 return new ToolResult($"Command timed out after {timeout}ms and was terminated.", IsError: true);
             }
@@ -128,5 +162,4 @@ public class ExecutePowerShellTool : ITool
             return new ToolResult($"Failed to execute PowerShell command: {ex.Message}", IsError: true);
         }
     }
-
 }
