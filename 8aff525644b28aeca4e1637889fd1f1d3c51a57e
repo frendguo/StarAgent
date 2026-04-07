@@ -1,0 +1,168 @@
+docs/skills/research.md
+  bc7dda92af7e186c 1-653
+src/StarAgent/Skills/ParsedSkillFile.cs
+  15580944bc75cabb 1-20
+src/StarAgent/Tools/ExecutePowerShellTool.cs
+  15580944bc75cabb 30,38-42,54-77,79-82,84-85
+src/StarAgent/AgentLoop/IAgentOutputRenderer.cs
+  15580944bc75cabb 3,51-52,54-55
+tests/StarAgent.Tests/Skills/SkillRegistryTests.cs
+  15580944bc75cabb 1-172
+src/StarAgent/Skills/ISkillParser.cs
+  15580944bc75cabb 1-14
+tests/StarAgent.Tests/Skills/ActivateSkillToolTests.cs
+  15580944bc75cabb 1-134
+tests/StarAgent.Tests/Skills/SkillRendererShellTests.cs
+  15580944bc75cabb 1-91
+docs/skills/tasklist.md
+  88e5904744846eed 1-4,6-11,17-18,27-28,32-37,39-42,47-49,61-66,68-74,77-80,83-85,95-100,104-106,113-114,117-122,131-132,137-138,145-146,152-157,160-163,170-171,173-175,177-179,188-193,195-198,207-208,212-217,221-277
+  15580944bc75cabb 5,12-16,19-26,29-31,38,43-46,50-60,67,75-76,81-82,86-94,101-103,107-112,115-116,123-130,133-136,139-144,147-151,158-159,164-169,172,176,180-187,194,199-206,209-211,218-220,278-285
+tests/StarAgent.Tests/Skills/SkillMetadataTests.cs
+  15580944bc75cabb 1-60
+tests/StarAgent.Tests/Skills/SkillPromptBuilderTests.cs
+  15580944bc75cabb 1-73
+tests/StarAgent.IntegrationTests/Skills/SkillIntegrationTests.cs
+  fb16c3a73c1e95d5 1-597
+src/StarAgent/Skills/SkillPromptBuilder.cs
+  15580944bc75cabb 1-42
+docs/skills/plan.md
+  141e0d972be7d7ed 1-1171
+src/StarAgent/Skills/SkillRegistry.cs
+  15580944bc75cabb 1-114
+tests/StarAgent.Tests/Skills/SkillRendererTests.cs
+  15580944bc75cabb 1-58
+src/StarAgent/AgentLoop/AgentLoop.cs
+  15580944bc75cabb 4,20-21,24,42-43,65-67,69,208-288,290-304
+  fb16c3a73c1e95d5 22,44-53,75,289
+src/StarAgent/Tools/PowerShellExecutor.cs
+  15580944bc75cabb 1-84
+tests/StarAgent.Tests/Skills/SkillRendererShellFieldTests.cs
+  15580944bc75cabb 1-47
+tests/StarAgent.Tests/Skills/SkillParserTests.cs
+  15580944bc75cabb 1-176
+src/StarAgent/Tools/IShellExecutor.cs
+  15580944bc75cabb 1-13
+src/StarAgent/Skills/SkillParser.cs
+  15580944bc75cabb 1-84
+src/StarAgent/Skills/SkillMetadata.cs
+  15580944bc75cabb 1-41
+src/StarAgent/Skills/SkillRenderer.cs
+  15580944bc75cabb 1-94
+src/StarAgent/Skills/ActivateSkillTool.cs
+  15580944bc75cabb 1-79
+.starag/skills/hello/SKILL.md
+  fb16c3a73c1e95d5 1-10
+src/StarAgent/Skills/ISkillRegistry.cs
+  15580944bc75cabb 1-22
+tests/StarAgent.Tests/Skills/SkillsOptionsTests.cs
+  15580944bc75cabb 1-18
+src/StarAgent/Program.cs
+  b186aba4b56f25cc 21-22,28-29,171
+  15580944bc75cabb 6,126-129,131-142,144-150,152-155,157-159,176-177
+tests/StarAgent.Tests/Skills/ProcessUserInputTests.cs
+  15580944bc75cabb 1-173
+src/StarAgent/appsettings.json
+  15580944bc75cabb 19-25
+src/StarAgent/Skills/SkillsOptions.cs
+  15580944bc75cabb 1-10
+src/StarAgent/Skills/ISkillRenderer.cs
+  15580944bc75cabb 1-19
+src/StarAgent/AgentLoop/SpectreRenderer.cs
+  15580944bc75cabb 154-158,160-163
+  b186aba4b56f25cc 129,141
+tests/StarAgent.IntegrationTests/Fixtures/FakeOutputRenderer.cs
+  fb16c3a73c1e95d5 80-84,86-90
+tests/StarAgent.Tests/Skills/SkillCompatibilityTests.cs
+  15580944bc75cabb 1-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.2.8",
+  "base_commit_sha": "8aff525644b28aeca4e1637889fd1f1d3c51a57e",
+  "prompts": {
+    "141e0d972be7d7ed": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5260d479-2a17-4c3c-9ca8-8d86bb3390c4",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "frendguo",
+      "messages": [],
+      "total_additions": 1547,
+      "total_deletions": 376,
+      "accepted_lines": 1171,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/63b75abc0733d83f438b6eb8a91b70d6872e0fecec3167d75de0d316d2822ee8"
+    },
+    "15580944bc75cabb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e5f65ed7-17ae-4951-a0cf-b2238cd52e8a",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "frendguo",
+      "messages": [],
+      "total_additions": 2279,
+      "total_deletions": 239,
+      "accepted_lines": 2146,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/cddcf45d15f8859bb2bd574269ba87c45481e206f01e00c0c9c5a777f58b87e6"
+    },
+    "88e5904744846eed": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2bddbd2c-be38-4820-b854-2b01aebacf4b",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "frendguo",
+      "messages": [],
+      "total_additions": 285,
+      "total_deletions": 0,
+      "accepted_lines": 163,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/5625c079330237f4d3fd7b0f8c4531f1839a3147a21c40e1c044315052ba56c4"
+    },
+    "b186aba4b56f25cc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "15ba3687-49c5-4f0d-bbfd-3a85519ea625",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "frendguo",
+      "messages": [],
+      "total_additions": 2311,
+      "total_deletions": 320,
+      "accepted_lines": 1993,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/f5b0f15b40b199e71433ebf35c3854682b01731364b51787b0c877186ca8a9d0"
+    },
+    "bc7dda92af7e186c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "393c4a29-e772-461f-b5fb-964423d1029a",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "frendguo",
+      "messages": [],
+      "total_additions": 653,
+      "total_deletions": 0,
+      "accepted_lines": 653,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/a5c592654aac823dffbd22ed2efa1ffc62ee372d25eb37e17cb13fed521c8dbb"
+    },
+    "fb16c3a73c1e95d5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49fbcf65-e496-4c41-87b8-a223af23003e",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "frendguo",
+      "messages": [],
+      "total_additions": 714,
+      "total_deletions": 100,
+      "accepted_lines": 630,
+      "overriden_lines": 0,
+      "messages_url": "https://gitai.gz.cvte.cn/cas/e2ee0f9757d533275ef533d55d0372fb9fac5bc4a9452687b019a25d5450f343"
+    }
+  }
+}
